@@ -16,7 +16,7 @@ import {
 } from '@discordjs/voice';
 import { ROOT, readEnv } from './env.js';
 import { startWhisperServer, listenToConnection, stopWhisperServer, transcribeAudioFile } from './listen.js';
-import { lookupSoundText, transcribeSound, transcribeAll, listSounds, soundTextStats } from './soundtext.js';
+import { lookupSoundText, transcribeSound, transcribeAll, listSounds, formatSoundList, soundTextStats } from './soundtext.js';
 import { parseVoiceCommand } from './voicecommand.js';
 import { createChatBrain, shouldReply, splitMessage, isAddressed, collectImageAttachments } from './ai.js';
 import { createMemeStore } from './memes-store.js';
@@ -861,11 +861,15 @@ async function handleChatMessage(message, { source = 'text', remember = true } =
         await message.reply('Останавливаю после текущего файла.');
         return;
       }
-      await message.reply(
-        `Звуки из eblani (${soundboard.length}):\n${listSounds()}\n\n`
+      const allSounds = listSounds();
+      const stats = soundTextStats(allSounds);
+      await sendLong(
+        message.channel,
+        `Звуки из eblani (${allSounds.length}):\n${formatSoundList(allSounds)}\n\n`
         + `Приветствие: ${soundboard.length}, прощание: ${soundboard.length}.\n`
-        + `Распознано: ${soundTextStats().ready}/${soundTextStats().total}.\n`
+        + `Распознано: ${stats.ready}/${stats.total}.\n`
         + `На паузе после недавнего проигрывания: ${soundRotation.pausedCount(soundboard)}.`,
+        message,
       );
       return;
     }
@@ -2115,7 +2119,6 @@ function soundToOgg(inputPath) {
 }
 
 async function playSound(sound, { expectedChannelId = currentVoiceChannelId() } = {}) {
-  if (audioPending > 0) return false;
   try {
     const stat = fs.statSync(sound.path);
     if (!stat.size || stat.size > SOUND_MAX_BYTES) {

@@ -220,6 +220,10 @@ export function groupSimilarSounds(sounds, { lookup = lookupSoundText } = {}) {
   return groups;
 }
 
+export function formatSoundList(sounds = listSounds()) {
+  return (Array.isArray(sounds) ? sounds : []).map((sound) => sound?.name || '').filter(Boolean).join(', ');
+}
+
 export function soundTextStats(sounds = listSounds()) {
   let ready = 0;
   let empty = 0;

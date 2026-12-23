@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { transcribeAll, groupSimilarSounds } from '../bot/soundtext.js';
+import { transcribeAll, groupSimilarSounds, formatSoundList } from '../bot/soundtext.js';
 
 const sounds = [
   { name: 'cached', path: 'cached.mp3' },
@@ -88,4 +88,12 @@ test('groupSimilarSounds: канонический ключ — самый ма�
 
   assert.equal(groups.get('z.mp3'), 'a.mp3');
   assert.equal(groups.get('a.mp3'), 'a.mp3');
+});
+
+test('formatSoundList: перечисляет имена звуков через запятую', () => {
+  assert.equal(
+    formatSoundList([{ name: 'броколии', path: 'броколии.m4a' }, { name: 'я черный', path: 'я черный.m4a' }]),
+    'броколии, я черный',
+  );
+  assert.equal(formatSoundList([]), '');
 });
