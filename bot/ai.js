@@ -216,7 +216,9 @@ export function modePrompt(modes = {}) {
   if (modes?.femboy) {
     parts.push('Режим «фембой»: мягкий, милый, игривый тон, ласковые обращения («зая», «солнышко»), немного эмодзи. Без пошлости.');
   }
-  return parts.length ? `\n\nСЕЙЧАС ВКЛЮЧЕНО:\n${parts.join('\n')}` : '';
+  return parts.length
+    ? `\n\nСЕЙЧАС ВКЛЮЧЕНО:\n${parts.join('\n')}\nСтиль этого режима сейчас важнее любых прошлых реплик в истории — не копируй старый тон.`
+    : '';
 }
 
 export const IMAGE_MAX_COUNT = 4;
@@ -529,6 +531,11 @@ export function createChatBrain({
   function setModes(next = {}) {
     modes = { tsundere: Boolean(next?.tsundere), femboy: Boolean(next?.femboy) };
   }
+  function currentModeKey() {
+    if (modes.tsundere) return 'tsundere';
+    if (modes.femboy) return 'femboy';
+    return 'default';
+  }
 
   const chatHistory = [];
   const voiceHistory = [];
@@ -562,14 +569,13 @@ export function createChatBrain({
     const text = String(raw.text || '').trim();
     const at = typeof raw.at === 'string' ? Date.parse(raw.at) : Number(raw.at);
     if (!author || !text || !Number.isFinite(at)) return null;
-    if (!voice) return { author, text, isBot: Boolean(raw.isBot), at };
+    const mode = typeof raw.mode === 'string' && raw.mode ? raw.mode : null;
+    const base = { author, text, isBot: Boolean(raw.isBot), mode, at };
+    if (!voice) return base;
     return {
-      author,
-      text,
-      isBot: Boolean(raw.isBot),
+      ...base,
       kind: raw.kind === 'sound' ? 'sound' : 'speech',
       seq: Number(raw.seq) || 0,
-      at,
     };
   }
 
@@ -651,7 +657,7 @@ export function createChatBrain({
     const text = String(entry.text || '').trim();
     if (!text) return;
     pruneHistory();
-    chatHistory.push({ author, text, isBot: Boolean(entry.isBot), at: now() });
+    chatHistory.push({ author, text, isBot: Boolean(entry.isBot), mode: currentModeKey(), at: now() });
     if (chatHistory.length > CHAT_MEMORY) {
       chatHistory.splice(0, chatHistory.length - CHAT_MEMORY);
     }
@@ -668,6 +674,7 @@ export function createChatBrain({
       text,
       isBot: Boolean(entry.isBot),
       kind: entry.kind === 'sound' ? 'sound' : 'speech',
+      mode: currentModeKey(),
       seq: voiceSeq++,
       at: now(),
     };
@@ -689,6 +696,13 @@ export function createChatBrain({
   function mergedVoiceHistory() {
     pruneHistory();
     return [...voiceHistory, ...soundHistory].sort((a, b) => a.seq - b.seq);
+  }
+
+  // Старые ответы бота из другого режима не показываем модели: иначе она
+  // продолжает прошлый тон (цундере в фембое и т.п.) даже с новым промптом.
+  function historyForCurrentMode(list) {
+    const mode = currentModeKey();
+    return list.filter((entry) => !entry.isBot || entry.mode === mode);
   }
 
   function getVoiceLog(limit = 10) {
@@ -995,6 +1009,7 @@ export function createChatBrain({
     knowledge = '',
     images = [],
   } = {}) {
+    pruneHistory();
     const cleanImages = (Array.isArray(images) ? images : []).filter((img) => img?.url);
 
     if (cleanImages.length) {
@@ -1015,8 +1030,8 @@ export function createChatBrain({
       }
       const result = await runProviders(
         buildMessages({
-          chatHistory,
-          voiceHistory: mergedVoiceHistory(),
+          chatHistory: historyForCurrentMode(chatHistory),
+          voiceHistory: historyForCurrentMode(mergedVoiceHistory()),
           authorName,
           text,
           source,
@@ -1046,8 +1061,8 @@ export function createChatBrain({
 
     return runProviders(
       buildMessages({
-        chatHistory,
-        voiceHistory: mergedVoiceHistory(),
+        chatHistory: historyForCurrentMode(chatHistory),
+        voiceHistory: historyForCurrentMode(mergedVoiceHistory()),
         authorName,
         text,
         source,

@@ -841,6 +841,34 @@ test('brain: setModes меняет промпт без перезапуска', 
   assert.doesNotMatch(system, /Режим «цундере»/);
 });
 
+test('brain: после смены режима старые ответы бота не тянут текст в прошлый стиль', async () => {
+  let system = '';
+  let sent = '';
+  const brain = createChatBrain({
+    apiKey: 'k',
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      system = body.messages[0].content;
+      sent = body.messages[1].content;
+      return jsonResponse(200, { choices: [{ message: { content: 'Ок.' } }] });
+    },
+  });
+  brain.setModes({ tsundere: true });
+  brain.rememberChat({ author: 'не опездол', text: 'Н-ну, дурак, я же цундере!', isBot: true });
+  brain.rememberChat({ author: 'b4ller', text: 'опездол ты кто' });
+
+  brain.setModes({ femboy: true });
+  await brain.ask({ authorName: 'b4ller', text: 'опездол ты кто' });
+  assert.match(system, /Режим «фембой»/);
+  assert.doesNotMatch(system, /Режим «цундере»/);
+  assert.doesNotMatch(sent, /цундере!/);
+  assert.match(sent, /b4ller: опездол ты кто/);
+
+  brain.rememberChat({ author: 'не опездол', text: 'Приветик, зая!', isBot: true });
+  await brain.ask({ authorName: 'b4ller', text: 'опездол ты кто' });
+  assert.match(sent, /Приветик, зая!/);
+});
+
 test('buildMessages: знания идут в user, а не в хвост system', () => {
   const messages = buildMessages({
     authorName: 'u',
