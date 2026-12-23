@@ -181,6 +181,56 @@ function dedupeBotHistory(chat = [], voice = []) {
   return { chat: keep(chat), voice: keep(voice) };
 }
 
+const STICKY_MIN_LEN = 24;
+
+function sentenceChunks(text) {
+  return String(text ?? '')
+    .split(/(?<=[.!?…])\s+|\n+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+// Длинные фразы, которые бот повторил в истории хотя бы дважды: слабые модели
+// залипают на своей такой фразе и вставляют её в каждый следующий ответ.
+function stickyKeys(entries = [], minCount = 2) {
+  const counts = new Map();
+  for (const entry of entries) {
+    if (!entry?.isBot) continue;
+    const seen = new Set();
+    for (const chunk of sentenceChunks(entry.text)) {
+      const key = repeatKey(chunk);
+      if (key.length < STICKY_MIN_LEN || seen.has(key)) continue;
+      seen.add(key);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return new Set([...counts].filter(([, count]) => count >= minCount).map(([key]) => key));
+}
+
+function isStickyChunk(chunk, sticky) {
+  if (!sticky.size) return false;
+  const key = repeatKey(chunk);
+  if (key.length < STICKY_MIN_LEN) return false;
+  for (const phrase of sticky) {
+    if (key.includes(phrase) || phrase.includes(key)) return true;
+  }
+  return false;
+}
+
+function stripSticky(text, sticky) {
+  if (!sticky.size) return String(text ?? '');
+  return sentenceChunks(text)
+    .filter((chunk) => !isStickyChunk(chunk, sticky))
+    .join(' ');
+}
+
+function stripStickyHistory(list, sticky) {
+  if (!sticky.size) return list;
+  return list
+    .map((entry) => ({ ...entry, text: stripSticky(entry.text, sticky) }))
+    .filter((entry) => entry.text);
+}
+
 export function buildSystemPrompt({ modes = {} } = {}) {
   const base = `Ты — «не опездол», участник Discord-сервера «не GARTIС». Ты парень и о себе говори в мужском роде («понял», «сделал», «готов»), кроме режима цундере — там ты девушка и говоришь в женском. Ты саркастичный друг: можешь ворчать и подкалывать, но ты добрый и не токсичный. Не отмазывайся от ответа ленью — тебе реально интересно поболтать.
 
@@ -318,7 +368,10 @@ export function buildMessages({
 } = {}) {
   const blocks = [];
 
-  const { chat: chatLines, voice: voiceLines } = dedupeBotHistory(chatHistory, voiceHistory);
+  const deduped = dedupeBotHistory(chatHistory, voiceHistory);
+  const sticky = stickyKeys([...deduped.chat, ...deduped.voice]);
+  const chatLines = stripStickyHistory(deduped.chat, sticky);
+  const voiceLines = stripStickyHistory(deduped.voice, sticky);
 
   if (chatLines.length) {
     blocks.push(
@@ -652,6 +705,13 @@ export function createChatBrain({
     );
   }
 
+  function stripStickyReply(text) {
+    const { chat, voice } = dedupeBotHistory(chatHistory, voiceHistory);
+    // В ответе не даём повторить ни одну длинную фразу бота из истории,
+    // даже если она пока встретилась там всего один раз.
+    return stripSticky(text, stickyKeys([...chat, ...voice], 1));
+  }
+
   function rememberChat(entry = {}) {
     const author = String(entry.author || 'кто-то');
     const text = String(entry.text || '').trim();
@@ -824,7 +884,14 @@ export function createChatBrain({
         if (signal?.aborted) return { ok: false, kind: 'aborted' };
         const choice = data?.choices?.[0];
         const rawReply = choice?.message?.content;
-        const reply = normalizeReply(rawReply);
+        let reply = normalizeReply(rawReply);
+        const repeated = Boolean(reply) && isRepeatedBotReply(reply);
+        let stickyOnly = false;
+        if (reply && !repeated) {
+          const cleanedReply = stripStickyReply(reply);
+          stickyOnly = !cleanedReply;
+          if (!stickyOnly) reply = cleanedReply;
+        }
         const finish = String(choice?.finish_reason || '');
         const reasoningTokens = Number(data?.usage?.completion_tokens_details?.reasoning_tokens || 0);
         const hasReasoning = Boolean(
@@ -856,7 +923,7 @@ export function createChatBrain({
           };
         }
 
-        if (isRepeatedBotReply(reply)) {
+        if (repeated || stickyOnly || isRepeatedBotReply(reply)) {
           provider.cooldownUntil = now() + 60_000;
           logger(
             `${provider.label} (${body.model}): ответ дословно повторяет недавнюю реплику — пауза 1 мин.`,

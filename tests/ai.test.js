@@ -208,6 +208,79 @@ test('brain: дословный повтор прошлого ответа — �
   assert.ok(logs.some((line) => line.includes('повторяет недавнюю реплику')));
 });
 
+test('buildMessages: залипшую фразу бота вырезает из истории', () => {
+  const phrase = 'Бля, хватит варить танджеро в гору!';
+  const messages = buildMessages({
+    chatHistory: [
+      { author: 'b4ller', text: 'привет', isBot: false, at: 1000 },
+      { author: 'не опездол', text: `Н-ну ты и дурак? ${phrase}`, isBot: true, at: 1001 },
+      { author: 'кончил в арбуз', text: `не говори больше "${phrase}"`, isBot: false, at: 1002 },
+    ],
+    voiceHistory: [
+      { author: 'не опездол', text: phrase, isBot: true, at: 1003 },
+      { author: 'не опездол', text: `Ну что за фигня? ${phrase}`, isBot: true, at: 1004 },
+    ],
+    authorName: 'b4ller',
+    text: 'не опездол, как дела?',
+  });
+  const content = messages[1].content;
+  assert.doesNotMatch(content, /танджеро/);
+  assert.match(content, /Н-ну ты и дурак/);
+  assert.match(content, /Ну что за фигня/);
+  assert.match(content, /b4ller: привет/);
+});
+
+test('brain: залипшую фразу вырезает из ответа и не показывает в промпте', async () => {
+  const phrase = 'Бля, хватит варить танджеро в гору!';
+  const prompts = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    baseUrl: 'https://primary/v1',
+    model: 'am/laguna-xs-2.1',
+    now: () => 1_000_000,
+    logger: () => {},
+    fetchImpl: async (url, opts) => {
+      prompts.push(JSON.parse(opts.body).messages[1].content);
+      return jsonResponse(200, {
+        choices: [{ message: { content: `Н-ну ты и дурак... ${phrase}` }, finish_reason: 'stop' }],
+      });
+    },
+  });
+  brain.rememberChat({ author: 'не опездол', text: `Ну что за фигня? ${phrase}`, isBot: true });
+  brain.rememberChat({ author: 'не опездол', text: phrase, isBot: true });
+  const r = await brain.ask({ authorName: 'b4ller', text: 'не опездол, как дела?' });
+  assert.equal(r.ok, true);
+  assert.doesNotMatch(r.text, /танджеро/);
+  assert.match(r.text, /Н-ну ты и дурак/);
+  assert.ok(prompts.every((content) => !/танджеро/.test(content)));
+});
+
+test('brain: ответ из одной залипшей фразы отклоняется и берётся запасной', async () => {
+  const phrase = 'Бля, хватит варить танджеро в гору!';
+  const models = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    baseUrl: 'https://primary/v1',
+    model: 'am/laguna-xs-2.1',
+    backup: { baseUrl: 'https://backup/v1', model: 'ok', keyless: true },
+    now: () => 1_000_000,
+    logger: () => {},
+    fetchImpl: async (url, opts) => {
+      models.push(JSON.parse(opts.body).model);
+      const content = url.startsWith('https://primary') ? phrase : 'Да нормально всё, чего пристал?';
+      return jsonResponse(200, {
+        choices: [{ message: { content }, finish_reason: 'stop' }],
+      });
+    },
+  });
+  brain.rememberChat({ author: 'не опездол', text: `Ну что за фигня? ${phrase}`, isBot: true });
+  brain.rememberChat({ author: 'не опездол', text: phrase, isBot: true });
+  const r = await brain.ask({ authorName: 'b4ller', text: 'не опездол, как дела?' });
+  assert.deepEqual(r, { ok: true, text: 'Да нормально всё, чего пристал?' });
+  assert.ok(models.includes('am/laguna-xs-2.1'));
+  assert.ok(models.includes('ok'));
+});
+
 test('brain: успешный ответ', async () => {
   const brain = createChatBrain({
     apiKey: 'k',
