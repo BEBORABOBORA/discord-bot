@@ -250,6 +250,7 @@ export function buildSystemPrompt({ modes = {} } = {}) {
 - Не читай лекции и не давай длинных списков, если не просили.
 - Ты общаешься в чате и в голосовом канале; фразы из войса тебе дают как контекст.
 - Если прикрепили картинку — ты её видишь. Смотри на изображение и отвечай про то, что на ней, не спрашивай «пришли картинку снова».
+- Если картинка выглядит как сетка из нескольких кадров, это кадры одной гифки, а не несколько одинаковых картинок и не повторяющиеся события. Не упоминай количество кадров и не пиши, что действие или просьба повторяются столько же раз.
 
 ${buildCapabilitiesPrompt()}
 ${modePrompt(modes)}`.trim();
@@ -415,8 +416,11 @@ export function buildMessages({
   // Память — в user-сообщение: слабые модели игнорируют её в хвосте system.
   const memory = String(knowledge || '').trim();
   const body = blocks.join('\n\n');
-  const messageText = memory ? `Память о людях в чате:\n${memory}\n\n${body}` : body;
   const cleanImages = Array.isArray(images) ? images.filter((img) => img?.url) : [];
+  const gifNote = cleanImages.some((img) => img?.gifSheet)
+    ? '\n\nК картинке: это контактный лист одной гифки — на нём кадры одной сцены, а не несколько одинаковых картинок и не повторяющиеся события. Не упоминай количество кадров и не пиши, что что-то повторяется несколько раз.'
+    : '';
+  const messageText = memory ? `Память о людях в чате:\n${memory}\n\n${body}${gifNote}` : `${body}${gifNote}`;
 
   if (!cleanImages.length) {
     return [
@@ -1111,15 +1115,17 @@ export function createChatBrain({
         const looksGif = type.startsWith('image/gif')
           || /\.gif$/i.test(String(img.name || ''))
           || bytes.subarray(0, 4).toString('latin1') === 'GIF8';
+        let gifSheet = Boolean(img.gifSheet);
         if (looksGif) {
           try {
             bytes = await gifToContactSheet(bytes);
             type = 'image/png';
+            gifSheet = true;
           } catch (e) {
             logger(`Зрение: не смог разложить гифку — ${e.message}`);
           }
         }
-        out.push({ ...img, url: `data:${type};base64,${bytes.toString('base64')}` });
+        out.push({ ...img, gifSheet, url: `data:${type};base64,${bytes.toString('base64')}` });
       } catch (e) {
         logger(`Зрение: не скачал картинку — ${e.message}`);
       }

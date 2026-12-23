@@ -1390,6 +1390,9 @@ test('brain: гифка уходит в зрение контактным лис
 
   assert.deepEqual(r, { ok: true, text: 'Гифка.' });
   assert.equal(calls.length, 1);
+  const textPart = calls[0].messages[1].content.find((p) => p.type === 'text');
+  assert.match(textPart.text, /контактный лист одной гифки/);
+  assert.match(calls[0].messages[0].content, /Не упоминай количество кадров/);
   const image = calls[0].messages[1].content.find((p) => p.type === 'image_url');
   assert.match(image.image_url.url, /^data:image\/png;base64,/);
   const png = Buffer.from(image.image_url.url.split(',')[1], 'base64');
