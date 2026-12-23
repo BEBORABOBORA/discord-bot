@@ -1841,6 +1841,20 @@ a.panel-note:hover {
   color: var(--muted-2);
 }
 
+.setting-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.setting-number .input {
+  width: 96px;
+  text-align: right;
+}
+
 .switch {
   position: relative;
   display: inline-flex;

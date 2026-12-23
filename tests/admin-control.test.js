@@ -63,6 +63,24 @@ test('applySetting: режимы цундере и фембой взаимоис
   assert.equal(applySetting(DEFAULT_SETTINGS, 'femboy', 'да').ok, false);
 });
 
+test('applySetting: задержка между звуками — целое число секунд в диапазоне', () => {
+  assert.equal(DEFAULT_SETTINGS.soundDelaySec, 60);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 60).changed, false);
+
+  const slower = applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 180);
+  assert.equal(slower.ok, true);
+  assert.equal(slower.changed, true);
+  assert.equal(slower.settings.soundDelaySec, 180);
+  assert.deepEqual(slower.effects, ['sound-delay']);
+
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 5).ok, true);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 3600).ok, true);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 4).ok, false);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 3601).ok, false);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', 1.5).ok, false);
+  assert.equal(applySetting(DEFAULT_SETTINGS, 'soundDelaySec', '60').ok, false);
+});
+
 test('applySetting: неизвестный ключ и не-boolean отклоняются', () => {
   assert.equal(applySetting(DEFAULT_SETTINGS, 'nope', true).ok, false);
   assert.equal(applySetting(DEFAULT_SETTINGS, 'tts', 'yes').ok, false);
@@ -103,7 +121,7 @@ test('control server: state, say, set, reconnect и защита', async () => {
     },
     setSetting: async (key, value) => {
       calls.push(['set', key, value]);
-      return { ok: true, changed: true, settings: { ...DEFAULT_SETTINGS, [key]: value } };
+      return applySetting(DEFAULT_SETTINGS, key, value);
     },
     reconnectVoice: async () => {
       calls.push(['reconnectVoice']);
@@ -127,6 +145,11 @@ test('control server: state, say, set, reconnect и защита', async () => {
   const set = await post({ action: 'set', key: 'tts', value: false }).then((r) => r.json());
   assert.equal(set.ok, true);
   assert.equal(set.state.settings.tts, false);
+
+  const setDelay = await post({ action: 'set', key: 'soundDelaySec', value: 120 }).then((r) => r.json());
+  assert.equal(setDelay.ok, true);
+  assert.equal(setDelay.state.settings.soundDelaySec, 120);
+  assert.equal((await post({ action: 'set', key: 'soundDelaySec', value: 1 })).status, 400);
 
   const reconnected = await post({ action: 'reconnectVoice' }).then((r) => r.json());
   assert.equal(reconnected.ok, true);

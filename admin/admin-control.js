@@ -3,7 +3,10 @@
 
 import http from 'node:http';
 
-export const SETTING_KEYS = ['voice', 'tts', 'sounds', 'autoJoin', 'memes', 'tsundere', 'femboy'];
+export const SOUND_DELAY_MIN_SEC = 5;
+export const SOUND_DELAY_MAX_SEC = 3600;
+export const SOUND_DELAY_DEFAULT_SEC = 60;
+export const SETTING_KEYS = ['voice', 'tts', 'sounds', 'autoJoin', 'memes', 'tsundere', 'femboy', 'soundDelaySec'];
 export const DEFAULT_SETTINGS = Object.freeze({
   voice: true,
   tts: true,
@@ -12,6 +15,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   memes: true,
   tsundere: false,
   femboy: false,
+  soundDelaySec: SOUND_DELAY_DEFAULT_SEC,
 });
 export const MAX_SAY_LENGTH = 2000;
 export const MAX_CONTROL_BODY = 8 * 1024;
@@ -34,21 +38,35 @@ export function applySetting(settings, key, value) {
   if (!SETTING_KEYS.includes(key)) {
     return { ok: false, error: 'Неизвестная настройка' };
   }
-  if (typeof value !== 'boolean') {
+  let nextValue = value;
+  if (key === 'soundDelaySec') {
+    if (
+      typeof value !== 'number'
+      || !Number.isInteger(value)
+      || value < SOUND_DELAY_MIN_SEC
+      || value > SOUND_DELAY_MAX_SEC
+    ) {
+      return {
+        ok: false,
+        error: `Задержка должна быть целым числом от ${SOUND_DELAY_MIN_SEC} до ${SOUND_DELAY_MAX_SEC} сек`,
+      };
+    }
+  } else if (typeof value !== 'boolean') {
     return { ok: false, error: 'Значение должно быть true или false' };
   }
   const current = { ...DEFAULT_SETTINGS, ...(settings || {}) };
-  const next = { ...current, [key]: value };
+  const next = { ...current, [key]: nextValue };
   // Режимы цундере и фембой взаимоисключающие: включение одного снимает другой.
-  if (value && key === 'tsundere') next.femboy = false;
-  if (value && key === 'femboy') next.tsundere = false;
+  if (nextValue && key === 'tsundere') next.femboy = false;
+  if (nextValue && key === 'femboy') next.tsundere = false;
   const changed = SETTING_KEYS.some((k) => next[k] !== current[k]);
   if (!changed) {
     return { ok: true, settings: current, changed: false, effects: [] };
   }
   const effects = [];
-  if (key === 'voice') effects.push(value ? 'whisper-start' : 'whisper-stop');
-  if (key === 'autoJoin' && value) effects.push('join-occupied');
+  if (key === 'voice') effects.push(nextValue ? 'whisper-start' : 'whisper-stop');
+  if (key === 'autoJoin' && nextValue) effects.push('join-occupied');
+  if (key === 'soundDelaySec') effects.push('sound-delay');
   return { ok: true, settings: next, changed: true, effects };
 }
 

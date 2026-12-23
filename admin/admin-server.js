@@ -372,6 +372,17 @@ export function parseLogLines(lines) {
   return entries;
 }
 
+export function isWhisperLog(entry) {
+  const text = typeof entry === 'string' ? entry : entry?.text;
+  return /^\s*whisper:\s*/i.test(String(text || ''));
+}
+
+export function logEntriesForSource(entries, source = 'bot') {
+  const whisper = source === 'whisper';
+  return (Array.isArray(entries) ? entries : [])
+    .filter((entry) => isWhisperLog(entry) === whisper);
+}
+
 let logCache = { key: '', at: 0, entries: [] };
 
 function getLogs(force = false) {
@@ -449,7 +460,7 @@ function lastDays(rows, days = 14) {
 function overview() {
   const history = getHistory();
   const allLogs = getLogs().entries;
-  const logs = recentLogEntries(allLogs, LOG_WINDOW_MIN);
+  const logs = recentLogEntries(logEntriesForSource(allLogs, 'bot'), LOG_WINDOW_MIN);
   const errors = logs.filter((entry) => entry.level === 'error');
   const warns = logs.filter((entry) => entry.level === 'warn');
   const memory = readJsonSafe(MEMORY_FILE, { chat: [], voice: [], sound: [] });
@@ -599,7 +610,9 @@ function handleApi(req, res, url) {
 
   if (url.pathname === '/api/logs') {
     const minutes = parseLogWindow(params.get('minutes'));
-    const logs = recentLogEntries(getLogs().entries, minutes);
+    const source = params.get('source') === 'whisper' ? 'whisper' : 'bot';
+    const sourceLogs = logEntriesForSource(getLogs().entries, source);
+    const logs = recentLogEntries(sourceLogs, minutes);
     const level = String(params.get('level') || 'all');
     const q = String(params.get('q') || '').trim().toLowerCase();
     const counts = {
@@ -614,7 +627,7 @@ function handleApi(req, res, url) {
     rows = [...rows].reverse();
 
     const result = paginate(rows, params.get('page'), params.get('pageSize'));
-    return json(res, { ...result, counts, minutes });
+    return json(res, { ...result, counts, minutes, source });
   }
 
   if (url.pathname === '/api/people') {

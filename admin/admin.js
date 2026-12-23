@@ -11,7 +11,7 @@ const updatedEl = document.getElementById('updated-at');
 const errorBadge = document.getElementById('error-badge');
 const autoRefreshEl = document.getElementById('auto-refresh');
 
-const TABS = new Set(['overview', 'messages', 'logs', 'errors', 'voices', 'people', 'memes', 'control']);
+const TABS = new Set(['overview', 'messages', 'logs', 'whisper', 'errors', 'voices', 'people', 'memes', 'control']);
 const AUTO_KEY = 'discord-panel.auto-refresh';
 const state = {
   refresh: null,
@@ -765,19 +765,27 @@ function mergeLogs(result, data, query) {
   return true;
 }
 
-async function renderLogs(onlyErrors = false, seq = state.routeSeq) {
-  if (onlyErrors) {
+async function renderLogs(onlyErrors = false, seq = state.routeSeq, whisperOnly = false) {
+  if (whisperOnly) {
+    logFilters.level = 'all';
+    logFilters.q = '';
+  } else if (onlyErrors) {
     logFilters.level = 'error';
     logFilters.q = '';
   } else {
     logFilters.level = 'all';
   }
+  logFilters.source = whisperOnly ? 'whisper' : 'bot';
   const page = Number(state.logsPage) || 1;
+  const title = whisperOnly ? 'Whisper' : onlyErrors ? 'Ошибки' : 'Логи';
+  const description = whisperOnly
+    ? 'Служебный вывод whisper-server: загрузка модели и обработка аудио. Остальные записи — во вкладке «Логи».'
+    : onlyErrors
+      ? 'Свежие ошибки и сбои за последние 5 минут. Полный лог — во вкладке «Логи».'
+      : 'Свежие записи bot.log за последние 5 минут. Служебный вывод Whisper — во вкладке «Whisper».';
 
   view.innerHTML = `
-    ${pageHead(onlyErrors ? 'Ошибки' : 'Логи', onlyErrors
-      ? 'Свежие ошибки и сбои за последние 5 минут. Полный лог — во вкладке «Логи».'
-      : 'Свежие записи bot.log за последние 5 минут. Уровни определяются по тексту строки.')}
+    ${pageHead(title, description)}
     <form class="toolbar toolbar-narrow" id="log-form">
       <label class="field field-search">
         <span class="field-label">Поиск по логу</span>
@@ -1100,6 +1108,24 @@ const SETTING_META = [
   { key: 'femboy', title: 'Режим «фембой»', note: 'Мягкий и ласковый тон: «зая», «солнышко», эмодзи.' },
 ];
 
+const NUMBER_SETTING_META = [
+  { key: 'soundDelaySec', title: 'Задержка между звуками', note: 'Пауза после случайного звука, от 5 до 3600 секунд.', min: 5, max: 3600, step: 5 },
+];
+
+function settingNumberHtml(meta, value) {
+  return `
+    <div class="setting-row">
+      <div class="setting-text">
+        <span class="setting-title">${escapeHtml(meta.title)}</span>
+        <span class="setting-note">${escapeHtml(meta.note)}</span>
+      </div>
+      <label class="setting-number">
+        <input class="input" type="number" data-setting-number="${escapeHtml(meta.key)}" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="${escapeHtml(value ?? meta.min)}">
+        <span>сек</span>
+      </label>
+    </div>`;
+}
+
 async function apiPost(path, body) {
   const res = await fetch(new URL(path, location.origin), {
     method: 'POST',
@@ -1217,8 +1243,12 @@ function renderControlShell() {
   const settings = document.getElementById('control-settings');
   settings.addEventListener('change', (event) => {
     const input = event.target.closest('input[data-setting]');
-    if (!input) return;
-    toggleControlSetting(input.dataset.setting, input.checked, input);
+    if (input) {
+      toggleControlSetting(input.dataset.setting, input.checked, input);
+      return;
+    }
+    const number = event.target.closest('input[data-setting-number]');
+    if (number) saveControlNumber(number.dataset.settingNumber, number.value, number);
   });
 }
 
@@ -1259,9 +1289,10 @@ function applyControlState(data) {
   const settingsHost = document.getElementById('control-settings');
   if (settingsHost) {
     const voiceOff = !voice.connected;
-    settingsHost.innerHTML = SETTING_META
-      .map((meta) => settingToggleHtml(meta, Boolean(settings[meta.key]), meta.key === 'tts' && voiceOff))
-      .join('');
+    settingsHost.innerHTML = [
+      ...SETTING_META.map((meta) => settingToggleHtml(meta, Boolean(settings[meta.key]), meta.key === 'tts' && voiceOff)),
+      ...NUMBER_SETTING_META.map((meta) => settingNumberHtml(meta, settings[meta.key])),
+    ].join('');
   }
 }
 
@@ -1316,8 +1347,24 @@ async function toggleControlSetting(key, value, input) {
   }
 }
 
+async function saveControlNumber(key, raw, input) {
+  const value = Number(raw);
+  input.disabled = true;
+  try {
+    const result = await apiPost('/api/control', { action: 'set', key, value });
+    toast(`${labelForSetting(key)}: ${result.settings?.[key] ?? value} с`);
+    if (result.state) applyControlState(result.state);
+    else renderControl(true);
+  } catch (error) {
+    toast(error.message, true);
+    renderControl(true);
+  } finally {
+    input.disabled = false;
+  }
+}
+
 function labelForSetting(key) {
-  const meta = SETTING_META.find((item) => item.key === key);
+  const meta = [...SETTING_META, ...NUMBER_SETTING_META].find((item) => item.key === key);
   return meta ? meta.title : key;
 }
 
@@ -1361,6 +1408,7 @@ async function route() {
     if (tab === 'overview') await renderOverview(false, seq);
     else if (tab === 'messages') await renderMessages(seq);
     else if (tab === 'logs') await renderLogs(false, seq);
+    else if (tab === 'whisper') await renderLogs(false, seq, true);
     else if (tab === 'errors') await renderLogs(true, seq);
     else if (tab === 'voices') await renderVoices(seq);
     else if (tab === 'people') await renderPeople(seq);

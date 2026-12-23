@@ -71,6 +71,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   SETTING_KEYS,
+  SOUND_DELAY_DEFAULT_SEC,
   applySetting,
   controlStateView,
   createControlServer,
@@ -298,11 +299,13 @@ function loadLegacyVoiceEnabled() {
 }
 
 function loadBotSettings() {
-  const settings = { ...DEFAULT_SETTINGS, voice: loadLegacyVoiceEnabled() };
+  let settings = { ...DEFAULT_SETTINGS, voice: loadLegacyVoiceEnabled() };
   const saved = loadJson(SETTINGS_FILE, null);
   if (saved && typeof saved === 'object') {
     for (const key of SETTING_KEYS) {
-      if (typeof saved[key] === 'boolean') settings[key] = saved[key];
+      if (!(key in saved)) continue;
+      const result = applySetting(settings, key, saved[key]);
+      if (result.ok) settings = result.settings;
     }
   }
   return settings;
@@ -327,6 +330,8 @@ function applyControlEffect(effect) {
     stopWhisperServer();
   } else if (effect === 'join-occupied') {
     joinOccupiedVoice();
+  } else if (effect === 'sound-delay') {
+    nextSoundAt = Date.now() + soundDelayMs();
   }
 }
 
@@ -339,7 +344,8 @@ function setBotSetting(key, value) {
     brain.setModes(botSettings);
     persistBotSettings();
     for (const effect of result.effects) applyControlEffect(effect);
-    log(`Настройка «${key}»: ${value ? 'включена' : 'выключена'}.`);
+    const shown = typeof value === 'number' ? `${value} с` : value ? 'включена' : 'выключена';
+    log(`Настройка «${key}»: ${shown}.`);
   }
   return { ok: true, settings: { ...botSettings }, changed: result.changed };
 }
@@ -1574,8 +1580,7 @@ setInterval(async () => {
 }, 5 * 60 * 1000); // проверка каждые 5 минут
 
 // ===== Локальные звуки из папки eblani =====
-const SOUND_MIN_MS = 60 * 1000; // звук раз в минуту
-const SOUND_MAX_MS = 60 * 1000;
+const SOUND_CHECK_MS = 5 * 1000;
 const SOUND_DIR = path.join(ROOT, 'eblani');
 const SOUND_EXT = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.opus', '.flac', '.aac', '.webm']);
 const SOUND_MAX_BYTES = 30 * 1024 * 1024; // слишком длинные записи не играем
@@ -1728,7 +1733,7 @@ setInterval(async () => {
   } catch (e) {
     log('Ошибка случайного звука:', e.message);
   }
-}, 60 * 1000);
+}, SOUND_CHECK_MS);
 
 // Обновляем список звуков раз в 10 минут (если добавили новые)
 setInterval(() => {
@@ -2192,8 +2197,13 @@ async function playRandomSound() {
   return playSound(chosen);
 }
 
+function soundDelayMs() {
+  const sec = Number(botSettings.soundDelaySec);
+  return (Number.isFinite(sec) && sec >= 0 ? sec : SOUND_DELAY_DEFAULT_SEC) * 1000;
+}
+
 function scheduleNextRandomSound() {
-  nextSoundAt = Date.now() + SOUND_MIN_MS + Math.random() * (SOUND_MAX_MS - SOUND_MIN_MS);
+  nextSoundAt = Date.now() + soundDelayMs();
 }
 
 // ===== Войс-лог и статистика =====

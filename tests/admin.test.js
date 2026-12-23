@@ -9,6 +9,8 @@ import {
   recentLogEntries,
   parseLogWindow,
   parseLastAiReply,
+  isWhisperLog,
+  logEntriesForSource,
   LOG_WINDOW_MIN,
 } from '../admin/admin-server.js';
 
@@ -130,4 +132,27 @@ test('parseLastAiReply: модель и провайдер последнего 
     ts: '2026-12-21 15:28:47',
   });
   assert.equal(parseLastAiReply([{ ts: '2026-12-21 15:30:00', text: 'без ответа' }]), null);
+});
+
+test('isWhisperLog и logEntriesForSource делят логи на обычные и Whisper', () => {
+  const entries = [
+    { ts: '2026-12-24 02:06:49', text: 'whisper: system_info: n_threads = 6 / 12' },
+    { ts: '2026-12-24 02:06:50', text: "whisper: operator (): processing 'audio.wav' (17921 samples, 1.1 sec)" },
+    { ts: '2026-12-24 02:06:51', text: 'Whisper прогрет, GPU готов.' },
+    { ts: '2026-12-24 02:06:52', text: 'whisper-server поднялся.' },
+    { ts: '2026-12-24 02:06:53', text: 'AI: ответ готов (openai/gpt-6-luna, зрение).' },
+  ];
+  assert.equal(isWhisperLog(entries[0]), true);
+  assert.equal(isWhisperLog(entries[1]), true);
+  assert.equal(isWhisperLog(entries[2]), false);
+  assert.equal(isWhisperLog(entries[3]), false);
+  assert.deepEqual(logEntriesForSource(entries, 'bot').map((e) => e.text), [
+    'Whisper прогрет, GPU готов.',
+    'whisper-server поднялся.',
+    'AI: ответ готов (openai/gpt-6-luna, зрение).',
+  ]);
+  assert.deepEqual(logEntriesForSource(entries, 'whisper').map((e) => e.text), [
+    'whisper: system_info: n_threads = 6 / 12',
+    "whisper: operator (): processing 'audio.wav' (17921 samples, 1.1 sec)",
+  ]);
 });
