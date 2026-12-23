@@ -1489,8 +1489,8 @@ async function handleChatMessage(message, { source = 'text', remember = true } =
     replyToBot,
   })) return;
 
-  // Собираем изображения из вложений и ссылок Discord (только картинки, размер до 8 МБ)
-  const images = collectImageAttachments(message.attachments.values(), content);
+  // Собираем изображения из вложений, embed и ссылок Discord (только картинки, до 8 МБ)
+  const images = collectImageAttachments(message.attachments.values(), content, message.embeds);
 
   const result = await brain.ask({
     authorName: displayName,

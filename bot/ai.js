@@ -235,8 +235,9 @@ const DISCORD_MEDIA_HOST_RE = /(^|\.)discordapp\.(com|net)$/i;
 
 // Оставляем только те вложения, которые провайдер сможет переварить как
 // картинку: настоящие изображения, разумный размер и не слишком много за раз.
-// Discord иногда присылает гифку/картинку не вложением, а ссылкой в тексте.
-export function collectImageAttachments(files = [], text = '') {
+// Discord иногда присылает гифку/картинку не вложением, а ссылкой в тексте
+// или готовым embed (Tenor/Giphy и т.п.).
+export function collectImageAttachments(files = [], text = '', embeds = []) {
   const out = [];
   const seen = new Set();
   for (const file of files || []) {
@@ -252,6 +253,31 @@ export function collectImageAttachments(files = [], text = '') {
     seen.add(url);
     out.push({ url, contentType: type || null, name: name || null });
     if (out.length >= IMAGE_MAX_COUNT) break;
+  }
+
+  if (out.length < IMAGE_MAX_COUNT) {
+    for (const embed of Array.isArray(embeds) ? embeds : []) {
+      for (const media of [embed?.thumbnail, embed?.image]) {
+        const url = String(media?.url || media?.proxyURL || media?.proxy_url || '').trim();
+        if (!url || seen.has(url)) continue;
+        let ext = null;
+        let name = '';
+        try {
+          const parsed = new URL(url);
+          ext = parsed.pathname.match(/\.(png|jpe?g|webp|gif|bmp|avif)$/i)?.[1]?.toLowerCase() || null;
+          name = decodeURIComponent(parsed.pathname.split('/').pop() || '').toLowerCase();
+        } catch {
+          continue;
+        }
+        const declared = String(media?.contentType || media?.content_type || '').toLowerCase();
+        const contentType = declared.startsWith('image/') ? declared : (IMAGE_TYPE_BY_EXT[ext] || null);
+        if (!contentType) continue;
+        seen.add(url);
+        out.push({ url, contentType, name: ext ? name : null });
+        if (out.length >= IMAGE_MAX_COUNT) break;
+      }
+      if (out.length >= IMAGE_MAX_COUNT) break;
+    }
   }
 
   if (out.length < IMAGE_MAX_COUNT) {
@@ -341,12 +367,12 @@ export function buildMessages({
 }
 
 export const MEMORY_TTL_MS = 15 * 60_000;
-// Память живёт 15 минут, но ещё и ограничена по количеству, чтобы промпт
-// не распухал: за 15 минут активного чата может набежать сотни строк.
-const CHAT_MEMORY = 80;
+// Память живёт 15 минут и ограничена последними 15 репликами (включая ответы
+// бота), чтобы промпт не распухал и модель не залипала в старом контексте.
+const CHAT_MEMORY = 15;
 // В голосовую память теперь попадают и фразы самого бота, и звуки из eblani.
 // Речь и звуки держим отдельно, чтобы случайные звуки не вытесняли разговоры.
-const VOICE_MEMORY = 60;
+const VOICE_MEMORY = 15;
 const SOUND_MEMORY = 30;
 const DEFAULT_BASE_URL = 'https://text.pollinations.ai/openai';
 // Короткий лимит (Pollinations: 1 ответ в 45 секунд) переживаем молча,

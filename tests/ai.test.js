@@ -606,7 +606,7 @@ test('brain: без ключа основного работает запасн�
   assert.equal(calls, 1);
 });
 
-test('brain: память чата ограничена 80 сообщениями', async () => {
+test('brain: память чата ограничена 15 сообщениями вместе с репликами бота', async () => {
   let sent = '';
   const brain = createChatBrain({
     apiKey: 'k',
@@ -615,10 +615,18 @@ test('brain: память чата ограничена 80 сообщениям�
       return jsonResponse(200, { choices: [{ message: { content: 'Ок.' } }] });
     },
   });
-  for (let i = 1; i <= 90; i += 1) brain.rememberChat({ author: 'u', text: `msg-${i}` });
+  for (let i = 1; i <= 20; i += 1) {
+    brain.rememberChat({ author: 'u', text: `msg-${i}` });
+    brain.rememberChat({ author: 'не опездол', text: `bot-${i}`, isBot: true });
+  }
   await brain.ask({ authorName: 'b4ller', text: 'не опездол' });
-  assert.doesNotMatch(sent, /msg-5\b/);
-  assert.match(sent, /msg-90/);
+  assert.doesNotMatch(sent, /msg-12\b/);
+  assert.doesNotMatch(sent, /bot-12\b/);
+  assert.doesNotMatch(sent, /msg-13\b/);
+  assert.match(sent, /bot-13\b/);
+  assert.match(sent, /msg-14\b/);
+  assert.match(sent, /msg-20\b/);
+  assert.match(sent, /bot-20\b/);
 });
 
 test('brain: голосовой лог отдаёт последние N', () => {
@@ -653,7 +661,7 @@ test('brain: своя озвучка и звуки из eblani попадают 
   assert.match(sent, /не опездол \(ты\): \[звук\] fire in the hole/);
 });
 
-test('brain: голосовая память ограничена 60 фразами', async () => {
+test('brain: голосовая память ограничена 15 фразами', async () => {
   let sent = '';
   const brain = createChatBrain({
     apiKey: 'k',
@@ -664,7 +672,8 @@ test('brain: голосовая память ограничена 60 фраза�
   });
   for (let i = 1; i <= 70; i += 1) brain.rememberVoice({ author: 'u', text: `v-${i}` });
   await brain.ask({ authorName: 'b4ller', text: 'не опездол' });
-  assert.doesNotMatch(sent, /u: v-5\n/);
+  assert.doesNotMatch(sent, /u: v-55\n/);
+  assert.match(sent, /u: v-56\n/);
   assert.match(sent, /u: v-70/);
 });
 
@@ -1161,6 +1170,31 @@ test('collectImageAttachments: находит гифку-ссылку Discord в
   assert.equal(images[0].url, url);
   assert.equal(images[0].contentType, 'image/gif');
   assert.equal(images[0].name, 'togif.gif');
+});
+
+test('collectImageAttachments: берёт гифку из embed (Tenor)', () => {
+  const embeds = [{
+    type: 'gifv',
+    url: 'https://tenor.com/view/paypal-30000-arknights-gif-604696076763371309',
+    thumbnail: { url: 'https://media1.tenor.com/m/CGRP4MSNly0AAAAC/paypal-30000.gif' },
+    video: { url: 'https://media.tenor.com/CGRP4MSNly0AAAPo/paypal-30000.mp4' },
+  }];
+  const images = collectImageAttachments([], 'опездол https://tenor.com/view/paypal-30000-arknights-gif-604696076763371309', embeds);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].url, 'https://media1.tenor.com/m/CGRP4MSNly0AAAAC/paypal-30000.gif');
+  assert.equal(images[0].contentType, 'image/gif');
+  assert.equal(images[0].name, 'paypal-30000.gif');
+});
+
+test('collectImageAttachments: берёт картинку embed через proxyURL и игнорирует embed без картинок', () => {
+  const embeds = [
+    { image: { proxyURL: 'https://images-ext-1.discordapp.net/external/x/https/cdn.discordapp.com/a.png' } },
+    { type: 'link', url: 'https://example.com' },
+  ];
+  const images = collectImageAttachments([], '', embeds);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].url, 'https://images-ext-1.discordapp.net/external/x/https/cdn.discordapp.com/a.png');
+  assert.equal(images[0].contentType, 'image/png');
 });
 
 test('collectImageAttachments: чужие и не-картинки из текста игнорирует', () => {
