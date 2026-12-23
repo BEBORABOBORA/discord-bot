@@ -222,13 +222,26 @@ export function modePrompt(modes = {}) {
 export const IMAGE_MAX_COUNT = 4;
 export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 
+const IMAGE_TYPE_BY_EXT = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+};
+const DISCORD_MEDIA_HOST_RE = /(^|\.)discordapp\.(com|net)$/i;
+
 // Оставляем только те вложения, которые провайдер сможет переварить как
 // картинку: настоящие изображения, разумный размер и не слишком много за раз.
-export function collectImageAttachments(files = []) {
+// Discord иногда присылает гифку/картинку не вложением, а ссылкой в тексте.
+export function collectImageAttachments(files = [], text = '') {
   const out = [];
+  const seen = new Set();
   for (const file of files || []) {
     const url = String(file?.url || '').trim();
-    if (!url) continue;
+    if (!url || seen.has(url)) continue;
     const type = String(file.contentType || '').toLowerCase();
     const name = String(file.name || '').toLowerCase();
     const isImage = type.startsWith('image/')
@@ -236,9 +249,32 @@ export function collectImageAttachments(files = []) {
     if (!isImage) continue;
     const size = Number(file.size || 0) || 0;
     if (size > IMAGE_MAX_BYTES) continue;
+    seen.add(url);
     out.push({ url, contentType: type || null, name: name || null });
     if (out.length >= IMAGE_MAX_COUNT) break;
   }
+
+  if (out.length < IMAGE_MAX_COUNT) {
+    const urls = String(text || '').match(/https?:\/\/[^\s<>"'`]+/gi) || [];
+    for (const raw of urls) {
+      const cleaned = raw.replace(/[),.;!]+$/, '');
+      let parsed;
+      try {
+        parsed = new URL(cleaned);
+      } catch {
+        continue;
+      }
+      if (!DISCORD_MEDIA_HOST_RE.test(parsed.hostname)) continue;
+      if (seen.has(parsed.href)) continue;
+      const ext = parsed.pathname.match(/\.(png|jpe?g|webp|gif|bmp|avif)$/i)?.[1]?.toLowerCase();
+      if (!ext) continue;
+      seen.add(parsed.href);
+      const name = decodeURIComponent(parsed.pathname.split('/').pop() || '').toLowerCase();
+      out.push({ url: parsed.href, contentType: IMAGE_TYPE_BY_EXT[ext] || null, name: name || null });
+      if (out.length >= IMAGE_MAX_COUNT) break;
+    }
+  }
+
   return out;
 }
 

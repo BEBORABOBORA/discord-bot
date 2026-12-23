@@ -14,6 +14,7 @@ import {
   splitMessage,
   buildSystemPrompt,
   buildMessages,
+  collectImageAttachments,
   createChatBrain,
 } from '../bot/ai.js';
 
@@ -1151,6 +1152,24 @@ test('brain: зрение упало — без выдумок про карти
   assert.equal(r.ok, false);
   assert.equal(r.kind, 'vision_failed');
   assert.match(r.notice, /не разглядел/);
+});
+
+test('collectImageAttachments: находит гифку-ссылку Discord в тексте', () => {
+  const url = 'https://cdn.discordapp.com/attachments/1211944154389811250/1441810098908299325/togif.gif?ex=6b2d37cb&is=6b2be64b&hm=abc&';
+  const images = collectImageAttachments([], `опездол ${url}`);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].url, url);
+  assert.equal(images[0].contentType, 'image/gif');
+  assert.equal(images[0].name, 'togif.gif');
+});
+
+test('collectImageAttachments: чужие и не-картинки из текста игнорирует', () => {
+  const text = [
+    'https://example.com/a.gif',
+    'https://cdn.discordapp.com/attachments/1/2/file.txt',
+    'https://cdn.discordapp.com/attachments/1/2/togif.gif.exe',
+  ].join(' ');
+  assert.deepEqual(collectImageAttachments([], text), []);
 });
 
 test('brain: гифка уходит в зрение контактным листом PNG', async () => {
