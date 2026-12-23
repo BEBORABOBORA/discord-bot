@@ -1,0 +1,44 @@
+# Секреты
+.env
+*.token
+
+# Зависимости и тяжёлые бинарники/ассеты
+node_modules/
+whisper/
+piper/
+eblani/
+tmp/
+exports/
+
+# Логи и служебные PID
+bot.log
+bot.log.*
+*.log
+bot.pid
+
+# Личные данные и runtime-состояние
+participants.json
+participants-state.json
+birthdays.json
+voice-log.jsonl
+triggers.json
+memory-state.json
+last-activity.json
+sound-rotation.json
+eblani-transcripts.json
+deleted-long-sounds.json
+digest.json
+polls.json
+quotes.json
+reminders.json
+bot-settings.json
+voice-state.json
+
+# Локальные резервные копии и внутренние заметки
+*.bak-*
+bot/ai.js.backup
+docs/superpowers/
+.superpowers/
+merge-voice.js
+push-github.ps1
+test-output.txt

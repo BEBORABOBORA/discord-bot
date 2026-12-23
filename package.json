@@ -1,0 +1,27 @@
+{
+  "name": "discord-chat-bot",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Бот, который постоянно онлайн в Discord и пишет в канал «чат»",
+  "scripts": {
+    "start": "node bot/bot.js",
+    "send": "node bot/send.js",
+    "export": "node bot/export.js",
+    "check": "node bot/check.js",
+    "test": "node --test",
+    "ai": "node bot/ai.js",
+    "people": "node bot/participants.js",
+    "profiles": "node bot/profiles.js",
+    "transcribe": "node bot/transcribe-voices.js",
+    "admin": "node admin/admin-server.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@snazzah/davey": "^0.2.0",
+    "discord.js": "^14.16.3",
+    "ffmpeg-static": "^5.3.0",
+    "libsodium-wrappers": "^0.8.4",
+    "opusscript": "^0.0.8"
+  }
+}

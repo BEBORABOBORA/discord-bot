@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>не опездол · панель</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2312140f'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e8b567'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%2312140f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-overview" viewBox="0 0 24 24">
+      <path d="M4 19V9m5 10V5m5 14v-7m5 7V8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-messages" viewBox="0 0 24 24">
+      <path d="M4 5.5h16v11H9l-5 4v-15Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M8 9h8M8 12.5h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-logs" viewBox="0 0 24 24">
+      <path d="M5 5h14v14H5zM8 9h8M8 12h8M8 15h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-errors" viewBox="0 0 24 24">
+      <path d="M12 4 21 20H3L12 4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M12 9v5m0 3v.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-voices" viewBox="0 0 24 24">
+      <path d="M4 12h2m3-5v10m4-14v18m4-12v6m3-3h2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-people" viewBox="0 0 24 24">
+      <circle cx="9" cy="9" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M3.5 19c.6-3.4 2.6-5 5.5-5s4.9 1.6 5.5 5M16 6.5a3 3 0 0 1 0 5.8M17.5 19c-.2-2-.8-3.6-1.9-4.6 2.7-.5 4.5 1.2 4.9 4.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-control" viewBox="0 0 24 24">
+      <path d="M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M19 8a7.5 7.5 0 1 0 .4 6.5M19 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+      <path d="m15 15 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <div class="app">
+    <header class="topbar">
+      <a class="brand" href="#overview" aria-label="На главную">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <span class="brand-text">
+          <span class="brand-name">не опездол</span>
+          <span class="brand-sub">панель администратора</span>
+        </span>
+      </a>
+
+      <div class="topbar-right">
+        <span id="bot-status" class="status status-wait">
+          <span class="status-dot"></span>
+          <span id="bot-status-text">проверяю связь</span>
+        </span>
+        <span id="clock" class="clock mono">--:--:--</span>
+        <button id="refresh" class="ghost-btn" type="button" title="Обновить (R)">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+          <span>Обновить</span>
+        </button>
+        <label class="auto-toggle" title="Обновлять текущую вкладку каждые 10 секунд">
+          <input type="checkbox" id="auto-refresh" checked>
+          <span class="auto-track" aria-hidden="true"><span class="auto-thumb"></span></span>
+          <span>авто</span>
+        </label>
+      </div>
+    </header>
+
+    <div class="ticker" id="ticker" aria-live="polite">
+      <span class="ticker-item">читаю архив…</span>
+    </div>
+
+    <div class="shell">
+      <nav class="rail" aria-label="Разделы панели">
+        <a class="rail-link" data-tab="overview" href="#overview">
+          <svg class="icon"><use href="#i-overview"></use></svg>
+          <span>Обзор</span>
+        </a>
+        <a class="rail-link" data-tab="messages" href="#messages">
+          <svg class="icon"><use href="#i-messages"></use></svg>
+          <span>Сообщения</span>
+        </a>
+        <a class="rail-link" data-tab="logs" href="#logs">
+          <svg class="icon"><use href="#i-logs"></use></svg>
+          <span>Логи</span>
+        </a>
+        <a class="rail-link" data-tab="errors" href="#errors">
+          <svg class="icon"><use href="#i-errors"></use></svg>
+          <span>Ошибки</span>
+          <span class="rail-badge" id="error-badge" hidden></span>
+        </a>
+        <a class="rail-link" data-tab="voices" href="#voices">
+          <svg class="icon"><use href="#i-voices"></use></svg>
+          <span>Голосовые</span>
+        </a>
+        <a class="rail-link" data-tab="people" href="#people">
+          <svg class="icon"><use href="#i-people"></use></svg>
+          <span>Люди</span>
+        </a>
+        <a class="rail-link" data-tab="memes" href="#memes">
+          <svg class="icon"><use href="#i-voices"></use></svg>
+          <span>Мемы</span>
+        </a>
+        <a class="rail-link" data-tab="control" href="#control">
+          <svg class="icon"><use href="#i-control"></use></svg>
+          <span>Управление</span>
+        </a>
+
+        <div class="rail-foot">
+          <span class="mono" id="updated-at">—</span>
+          <span>только этот ПК · 127.0.0.1</span>
+        </div>
+      </nav>
+
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/admin.js"></script>
+</body>
+</html>

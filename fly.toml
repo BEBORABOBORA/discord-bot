@@ -1,0 +1,19 @@
+# Имя приложения должно быть уникальным во всём Fly.io.
+# Если имя занято — поменяй app и создай приложение заново.
+app = "discord-chat-bot-example"
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  STT_PROVIDER = "groq"
+  STATUS_TEXT = "в чат"
+
+[processes]
+  app = "node bot/bot.js"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
