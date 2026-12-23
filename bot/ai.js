@@ -2,8 +2,12 @@
 // OpenAI-совместимого API (SambaNova Cloud, GitHub Models, Ollama).
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readEnv } from './env.js';
+import ffmpegPath from 'ffmpeg-static';
+import { ROOT, readEnv } from './env.js';
 import { buildCapabilitiesPrompt } from './capabilities.js';
 
 const NAME_RE =
@@ -335,6 +339,61 @@ function makeProvider(label, { apiKey, keyless, baseUrl, model, fallbackModel })
 
 function isLunaProvider(provider) {
   return /gpt-6-luna/i.test(String(provider?.model || ''));
+}
+
+function runFfmpeg(args, timeoutMs = 15_000) {
+  return new Promise((resolve, reject) => {
+    if (!ffmpegPath) {
+      reject(new Error('ffmpeg-static не установлен'));
+      return;
+    }
+    const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk).slice(-4000);
+    });
+    const timer = setTimeout(() => {
+      proc.kill();
+      reject(new Error('ffmpeg timeout'));
+    }, timeoutMs);
+    proc.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stderr });
+    });
+  });
+}
+
+// Гифку vision-модели обычно видят только первым кадром: раскладываем её
+// ffmpeg'ом в сетку 3×3 и отправляем одним PNG.
+export async function gifToContactSheet(bytes) {
+  if (!bytes?.length) throw new Error('пустой GIF');
+  const dir = path.join(ROOT, 'tmp');
+  const base = `gif-${process.pid}-${randomUUID()}`;
+  const input = path.join(dir, `${base}.gif`);
+  const output = path.join(dir, `${base}.png`);
+  await fs.promises.mkdir(dir, { recursive: true });
+  try {
+    await fs.promises.writeFile(input, bytes);
+    const probe = await runFfmpeg(['-hide_banner', '-i', input]);
+    const match = probe.stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    const duration = match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : 0;
+    const fps = duration > 0 ? Math.min(15, Math.max(0.05, 9 / duration)) : 2;
+    const filter = `fps=${fps.toFixed(4)},scale=320:-2:flags=lanczos,tile=3x3:padding=4:margin=4:color=black`;
+    const conv = await runFfmpeg(['-y', '-hide_banner', '-loglevel', 'error', '-i', input, '-vf', filter, '-frames:v', '1', output]);
+    if (conv.code !== 0) throw new Error(conv.stderr.trim().slice(-200) || `ffmpeg exited ${conv.code}`);
+    const png = await fs.promises.readFile(output);
+    if (!png.length) throw new Error('ffmpeg вернул пустой PNG');
+    return png;
+  } finally {
+    await Promise.allSettled([
+      fs.promises.rm(input, { force: true }),
+      fs.promises.rm(output, { force: true }),
+    ]);
+  }
 }
 
 export function createChatBrain({
@@ -845,9 +904,20 @@ export function createChatBrain({
       try {
         const res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
         if (!res.ok) continue;
-        const bytes = Buffer.from(await res.arrayBuffer());
+        let bytes = Buffer.from(await res.arrayBuffer());
         if (!bytes.length) continue;
-        const type = img.contentType || res.headers?.get?.('content-type') || 'image/jpeg';
+        let type = String(img.contentType || res.headers?.get?.('content-type') || 'image/jpeg').toLowerCase();
+        const looksGif = type.startsWith('image/gif')
+          || /\.gif$/i.test(String(img.name || ''))
+          || bytes.subarray(0, 4).toString('latin1') === 'GIF8';
+        if (looksGif) {
+          try {
+            bytes = await gifToContactSheet(bytes);
+            type = 'image/png';
+          } catch (e) {
+            logger(`Зрение: не смог разложить гифку — ${e.message}`);
+          }
+        }
         out.push({ ...img, url: `data:${type};base64,${bytes.toString('base64')}` });
       } catch (e) {
         logger(`Зрение: не скачал картинку — ${e.message}`);

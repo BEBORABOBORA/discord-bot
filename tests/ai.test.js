@@ -1152,3 +1152,73 @@ test('brain: зрение упало — без выдумок про карти
   assert.equal(r.kind, 'vision_failed');
   assert.match(r.notice, /не разглядел/);
 });
+
+test('brain: гифка уходит в зрение контактным листом PNG', async () => {
+  const gif = fs.readFileSync(new URL('./fixtures/tiny.gif', import.meta.url));
+  const calls = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    vision: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'openai/gpt-6-luna', keyless: true },
+    fetchImpl: async (url, opts = {}) => {
+      if (String(url).startsWith('https://cdn.discordapp.com')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'image/gif' },
+          arrayBuffer: async () => gif,
+        };
+      }
+      calls.push(JSON.parse(opts.body));
+      return jsonResponse(200, { choices: [{ message: { content: 'Гифка.' } }] });
+    },
+  });
+
+  const r = await brain.ask({
+    authorName: 'b4ller',
+    text: 'не опездол, что на гифке?',
+    images: [{ url: 'https://cdn.discordapp.com/a.gif', contentType: 'image/gif', name: 'a.gif' }],
+  });
+
+  assert.deepEqual(r, { ok: true, text: 'Гифка.' });
+  assert.equal(calls.length, 1);
+  const image = calls[0].messages[1].content.find((p) => p.type === 'image_url');
+  assert.match(image.image_url.url, /^data:image\/png;base64,/);
+  const png = Buffer.from(image.image_url.url.split(',')[1], 'base64');
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.ok(png.readUInt32BE(16) > 320, 'ожидалась сетка из нескольких кадров');
+});
+
+test('brain: не смог разложить гифку — отправляет исходную', async () => {
+  const broken = Buffer.from('GIF89a-broken');
+  const calls = [];
+  const logs = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    vision: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'v', keyless: true },
+    logger: (...args) => logs.push(args.join(' ')),
+    fetchImpl: async (url, opts = {}) => {
+      if (String(url).startsWith('https://cdn.discordapp.com')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'image/gif' },
+          arrayBuffer: async () => broken,
+        };
+      }
+      calls.push(JSON.parse(opts.body));
+      return jsonResponse(200, { choices: [{ message: { content: 'Ок.' } }] });
+    },
+  });
+
+  const r = await brain.ask({
+    authorName: 'b4ller',
+    text: 'не опездол, что на гифке?',
+    images: [{ url: 'https://cdn.discordapp.com/a.gif', contentType: 'image/gif', name: 'a.gif' }],
+  });
+
+  assert.equal(r.ok, true);
+  assert.equal(calls.length, 1);
+  const image = calls[0].messages[1].content.find((p) => p.type === 'image_url');
+  assert.equal(image.image_url.url, `data:image/gif;base64,${broken.toString('base64')}`);
+  assert.ok(logs.some((line) => line.includes('гифку')));
+});
