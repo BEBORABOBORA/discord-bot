@@ -284,6 +284,14 @@ const IMAGE_TYPE_BY_EXT = {
   avif: 'image/avif',
 };
 const DISCORD_MEDIA_HOST_RE = /(^|\.)discordapp\.(com|net)$/i;
+const GIF_HOST_RE = /(^|\.)(tenor\.com|giphy\.com|gph\.is)$/i;
+const GIF_PAGE_PATH_RE = /^\/(?:[a-z]{2}\/)?view\/|\/(?:gifs?|gif)\//i;
+
+function gifPageUrl(parsed) {
+  if (!GIF_HOST_RE.test(parsed.hostname)) return false;
+  if (parsed.pathname.match(/\.(png|jpe?g|webp|gif|bmp|avif|mp4)$/i)) return false;
+  return GIF_PAGE_PATH_RE.test(parsed.pathname) || /(^|\.)gph\.is$/i.test(parsed.hostname);
+}
 
 // Оставляем только те вложения, которые провайдер сможет переварить как
 // картинку: настоящие изображения, разумный размер и не слишком много за раз.
@@ -333,6 +341,11 @@ export function collectImageAttachments(files = [], text = '', embeds = []) {
   }
 
   if (out.length < IMAGE_MAX_COUNT) {
+    const embedPageUrls = new Set(
+      (Array.isArray(embeds) ? embeds : [])
+        .map((embed) => String(embed?.url || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, ''))
+        .filter(Boolean),
+    );
     const urls = String(text || '').match(/https?:\/\/[^\s<>"'`]+/gi) || [];
     for (const raw of urls) {
       const cleaned = raw.replace(/[),.;!]+$/, '');
@@ -342,13 +355,20 @@ export function collectImageAttachments(files = [], text = '', embeds = []) {
       } catch {
         continue;
       }
-      if (!DISCORD_MEDIA_HOST_RE.test(parsed.hostname)) continue;
       if (seen.has(parsed.href)) continue;
       const ext = parsed.pathname.match(/\.(png|jpe?g|webp|gif|bmp|avif)$/i)?.[1]?.toLowerCase();
-      if (!ext) continue;
-      seen.add(parsed.href);
-      const name = decodeURIComponent(parsed.pathname.split('/').pop() || '').toLowerCase();
-      out.push({ url: parsed.href, contentType: IMAGE_TYPE_BY_EXT[ext] || null, name: name || null });
+      if (ext && (DISCORD_MEDIA_HOST_RE.test(parsed.hostname) || GIF_HOST_RE.test(parsed.hostname))) {
+        seen.add(parsed.href);
+        const name = decodeURIComponent(parsed.pathname.split('/').pop() || '').toLowerCase();
+        out.push({ url: parsed.href, contentType: IMAGE_TYPE_BY_EXT[ext] || null, name: name || null });
+      } else if (!ext && gifPageUrl(parsed)) {
+        const key = parsed.href.replace(/[?#].*$/, '').replace(/\/+$/, '');
+        if (embedPageUrls.has(key)) continue;
+        seen.add(parsed.href);
+        out.push({ url: parsed.href, contentType: null, name: null, page: true });
+      } else {
+        continue;
+      }
       if (out.length >= IMAGE_MAX_COUNT) break;
     }
   }
@@ -1033,18 +1053,56 @@ export function createChatBrain({
     }
   }
 
+  // Гифки Tenor/Giphy часто присылают ссылкой на страницу: достаём из неё
+  // прямую ссылку на гифку (og:image), иначе это просто текст для модели.
+  async function resolvePageImage(pageUrl) {
+    const res = await fetchImpl(pageUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+    const patterns = [
+      /<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["'][^>]*content\s*=\s*["']([^"']+)["']/i,
+      /<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]*(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["']/i,
+    ];
+    let found = '';
+    for (const re of patterns) {
+      const match = html.match(re);
+      if (match?.[1]) {
+        found = match[1];
+        break;
+      }
+    }
+    if (!found) {
+      found = html.match(/https:\/\/media\d*\.(?:tenor|giphy)\.com\/[^"'\s<>\\]+\.(?:gif|webp|png|jpe?g)/i)?.[0] || '';
+    }
+    if (!found) return '';
+    try {
+      const parsed = new URL(found.replace(/&amp;/g, '&').trim(), pageUrl);
+      return /^https?:$/.test(parsed.protocol) ? parsed.href : '';
+    } catch {
+      return '';
+    }
+  }
+
   // Картинки Discord лежат на CDN со ссылкой, но локальная модель умеет
   // только base64 — скачиваем и превращаем в data URL.
   async function inlineImages(images) {
     const out = [];
     for (const img of images) {
-      const url = String(img?.url || '');
+      let url = String(img?.url || '');
       if (!url) continue;
       if (url.startsWith('data:')) {
         out.push(img);
         continue;
       }
       try {
+        if (img.page) {
+          const resolved = await resolvePageImage(url);
+          if (!resolved) {
+            logger(`Зрение: не нашёл гифку на странице ${url}`);
+            continue;
+          }
+          url = resolved;
+        }
         const res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
         if (!res.ok) continue;
         let bytes = Buffer.from(await res.arrayBuffer());

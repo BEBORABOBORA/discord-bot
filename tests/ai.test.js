@@ -1298,6 +1298,61 @@ test('collectImageAttachments: берёт картинку embed через prox
   assert.equal(images[0].contentType, 'image/png');
 });
 
+test('collectImageAttachments: понимает ссылку на страницу Tenor без embed', () => {
+  const url = 'https://tenor.com/view/arknights-endfield-endfield-paypal-endfield-paypal-perlica-gif-1076085053975771351';
+  const images = collectImageAttachments([], `смотри ${url}`);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].url, url);
+  assert.equal(images[0].page, true);
+});
+
+test('brain: гифка по ссылке Tenor уходит только в зрение GPT-6 Luna, не в текстовые модели', async () => {
+  const gif = fs.readFileSync(new URL('./fixtures/tiny.gif', import.meta.url));
+  const url = 'https://tenor.com/view/arknights-endfield-endfield-paypal-endfield-paypal-perlica-gif-1076085053975771351';
+  const apiCalls = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    baseUrl: 'https://text/v1',
+    model: 'am/free',
+    backup: { baseUrl: 'https://backup/v1', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', keyless: true },
+    vision: { baseUrl: 'https://vision/v1', model: 'openai/gpt-6-luna', keyless: true },
+    fetchImpl: async (fetchUrl, opts = {}) => {
+      const u = String(fetchUrl);
+      if (u === url) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/html' },
+          text: async () => '<meta property="og:image" content="https://media1.tenor.com/m/Du8Fp75VONcAAAAC/arknights-endfield-endfield.gif">',
+        };
+      }
+      if (u.startsWith('https://media1.tenor.com')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'image/gif' },
+          arrayBuffer: async () => gif,
+        };
+      }
+      apiCalls.push({ url: u, body: JSON.parse(opts.body) });
+      return jsonResponse(200, { choices: [{ message: { content: 'Гифка.' }, finish_reason: 'stop' }] });
+    },
+  });
+
+  const r = await brain.ask({
+    authorName: 'b4ller',
+    text: `не опездол ${url}`,
+    images: collectImageAttachments([], `не опездол ${url}`),
+  });
+
+  assert.deepEqual(r, { ok: true, text: 'Гифка.' });
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].url, 'https://vision/v1/chat/completions');
+  assert.equal(apiCalls[0].body.model, 'openai/gpt-6-luna');
+  const image = apiCalls[0].body.messages[1].content.find((p) => p.type === 'image_url');
+  assert.match(image.image_url.url, /^data:image\/png;base64,/);
+});
+
 test('collectImageAttachments: чужие и не-картинки из текста игнорирует', () => {
   const text = [
     'https://example.com/a.gif',
