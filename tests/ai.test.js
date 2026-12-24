@@ -550,6 +550,42 @@ test('brain: complete с requireComplete отклоняет обрезанный
   assert.equal(r.kind, 'truncated');
 });
 
+test('brain: complete с lunaOnly отправляет запрос только в GPT-6 Luna', async () => {
+  const urls = [];
+  const brain = createChatBrain({
+    apiKey: 'a',
+    baseUrl: 'https://primary/v1',
+    model: 'primary-model',
+    backup: [
+      { baseUrl: 'https://other/v1', model: 'other-model', keyless: true },
+      { baseUrl: 'https://luna/v1', model: 'openai/gpt-6-luna', keyless: true },
+    ],
+    fetchImpl: async (url) => {
+      urls.push(url);
+      return jsonResponse(200, { choices: [{ message: { content: 'Дайджест от Луны.' } }] });
+    },
+  });
+  const r = await brain.complete([{ role: 'user', content: 'u' }], { lunaOnly: true });
+  assert.deepEqual(r, { ok: true, text: 'Дайджест от Луны.' });
+  assert.deepEqual(urls, ['https://luna/v1/chat/completions']);
+});
+
+test('brain: complete с lunaOnly без Luna не дёргает других провайдеров', async () => {
+  let calls = 0;
+  const brain = createChatBrain({
+    apiKey: 'a',
+    baseUrl: 'https://primary/v1',
+    model: 'primary-model',
+    fetchImpl: async () => {
+      calls += 1;
+      return jsonResponse(200, { choices: [{ message: { content: 'Не та модель.' } }] });
+    },
+  });
+  const r = await brain.complete([{ role: 'user', content: 'u' }], { lunaOnly: true });
+  assert.equal(r, null);
+  assert.equal(calls, 0);
+});
+
 test('brain: если все вернули reasoning — ошибка без утечки в чат', async () => {
   const brain = createChatBrain({
     apiKey: 'k',

@@ -1090,6 +1090,7 @@ export function createChatBrain({
   async function runProviders(messages, { maxTokens, temperature, timeoutMs = 20_000, requireComplete = false }, list = providers) {
     if (!isEnabled) return null;
     if (busy) return null;
+    if (!list.length) return null;
 
     const available = list.filter((p) => now() >= p.cooldownUntil);
     if (!available.length) {
@@ -1355,9 +1356,11 @@ export function createChatBrain({
     temperature = 0.7,
     timeoutMs = 20_000,
     requireComplete = false,
+    lunaOnly = false,
   } = {}) {
     if (!Array.isArray(messages) || !messages.length) return null;
-    return runProviders(messages, { maxTokens, temperature, timeoutMs, requireComplete });
+    const list = lunaOnly ? providers.filter(isLunaProvider) : providers;
+    return runProviders(messages, { maxTokens, temperature, timeoutMs, requireComplete }, list);
   }
 
   // Состояние ИИ для панели: провайдеры, кулдауны, когда оживёт каждый.

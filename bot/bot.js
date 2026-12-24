@@ -2466,9 +2466,10 @@ async function runDigest({ hours, auto = false }) {
     const stats = collectStats(messages);
     let text = '';
     let usedAi = false;
+    // Дайджест делает только GPT-6 Luna — она умнее остальных моделей.
     const result = await brain.complete(
       buildDigestMessages({ messages, hours }),
-      { maxTokens: 1500, temperature: 0.7, timeoutMs: 60000, requireComplete: true },
+      { maxTokens: 1500, temperature: 0.7, timeoutMs: 60000, requireComplete: true, lunaOnly: true },
     );
     if (result?.ok) {
       text = cleanDigest(result.text);
