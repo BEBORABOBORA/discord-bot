@@ -184,6 +184,7 @@ test('buildSystemPrompt: характер и запреты на месте', ()
   assert.match(prompt, /не опездол/);
   assert.match(prompt, /Ты парень и о себе говори в мужском роде/);
   assert.match(prompt, /2–4 предложениями/);
+  assert.match(prompt, /эмодзи-смайлика/i);
   assert.match(prompt, /@everyone/);
   assert.match(prompt, /не раскрывай/i);
 });
