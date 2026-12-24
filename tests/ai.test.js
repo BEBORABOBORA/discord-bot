@@ -239,7 +239,7 @@ function jsonResponse(status, body, headers = {}) {
   };
 }
 
-test('buildMessages: одинаковые реплики бота в истории не размножаются', () => {
+test('buildMessages: ответы бота не попадают в промпт, даже если они есть в истории', () => {
   const phrase = 'Н-ну ты понял... ладно, не думай, что я тебе ничего не подскажу... а вообще я умею много штук: голос расшифровывать, мемы сохранять.';
   const messages = buildMessages({
     chatHistory: [
@@ -252,9 +252,9 @@ test('buildMessages: одинаковые реплики бота в истор�
     text: 'не опездол, как дела?',
   });
   const content = messages[1].content;
-  assert.equal(content.split('умею много штук').length - 1, 1);
   assert.match(content, /b4ller: привет/);
-  assert.match(content, /не опездол \(ты\):/);
+  assert.doesNotMatch(content, /умею много штук/);
+  assert.doesNotMatch(content, /\(ты\)/);
 });
 
 test('brain: дословный повтор прошлого ответа — пропускает провайдера и берёт запасной', async () => {
@@ -305,8 +305,8 @@ test('buildMessages: залипшую фразу бота вырезает из 
   });
   const content = messages[1].content;
   assert.doesNotMatch(content, /танджеро/);
-  assert.match(content, /Н-ну ты и дурак/);
-  assert.match(content, /Ну что за фигня/);
+  assert.doesNotMatch(content, /Н-ну ты и дурак/);
+  assert.doesNotMatch(content, /Ну что за фигня/);
   assert.match(content, /b4ller: привет/);
 });
 
@@ -759,7 +759,7 @@ test('brain: без ключа основного работает запасн�
   assert.equal(calls, 1);
 });
 
-test('brain: память чата ограничена 15 сообщениями вместе с репликами бота', async () => {
+test('brain: память чата — 15 сообщений людей, ответы бота не вытесняют их и не идут в промпт', async () => {
   let sent = '';
   const brain = createChatBrain({
     apiKey: 'k',
@@ -773,13 +773,10 @@ test('brain: память чата ограничена 15 сообщениям�
     brain.rememberChat({ author: 'не опездол', text: `bot-${i}`, isBot: true });
   }
   await brain.ask({ authorName: 'b4ller', text: 'не опездол' });
-  assert.doesNotMatch(sent, /msg-12\b/);
-  assert.doesNotMatch(sent, /bot-12\b/);
-  assert.doesNotMatch(sent, /msg-13\b/);
-  assert.match(sent, /bot-13\b/);
-  assert.match(sent, /msg-14\b/);
+  assert.doesNotMatch(sent, /bot-\d+/);
+  assert.doesNotMatch(sent, /msg-5\b/);
+  assert.match(sent, /msg-6\b/);
   assert.match(sent, /msg-20\b/);
-  assert.match(sent, /bot-20\b/);
 });
 
 test('brain: голосовой лог отдаёт последние N', () => {
@@ -798,7 +795,7 @@ test('brain: голосовая память помнит, что фраза б�
   assert.equal(log[1].isBot, false);
 });
 
-test('brain: своя озвучка и звуки из eblani попадают в промпт как «ты»', async () => {
+test('brain: своя озвучка и звуки не идут в промпт, но остаются в голосовом журнале', async () => {
   let sent = '';
   const brain = createChatBrain({
     apiKey: 'k',
@@ -810,8 +807,12 @@ test('brain: своя озвучка и звуки из eblani попадают 
   brain.rememberVoice({ author: 'не опездол', text: 'щас будет смешно', isBot: true });
   brain.rememberVoice({ author: 'не опездол', text: '[звук] fire in the hole', isBot: true });
   await brain.ask({ authorName: 'b4ller', text: 'не опездол, ты чего?', source: 'voice' });
-  assert.match(sent, /не опездол \(ты\): щас будет смешно/);
-  assert.match(sent, /не опездол \(ты\): \[звук\] fire in the hole/);
+  assert.doesNotMatch(sent, /щас будет смешно/);
+  assert.doesNotMatch(sent, /fire in the hole/);
+  assert.deepEqual(
+    brain.getVoiceLog(5).map((entry) => entry.text),
+    ['щас будет смешно', '[звук] fire in the hole'],
+  );
 });
 
 test('brain: голосовая память ограничена 15 фразами', async () => {
@@ -850,8 +851,11 @@ test('brain: звуки из eblani не вытесняют речь из пам
   }
   await brain.ask({ authorName: 'b4ller', text: 'не опездол' });
   assert.match(sent, /речь-60/);
-  assert.match(sent, /\[звук\] s-40/);
-  assert.doesNotMatch(sent, /\[звук\] s-5\n/);
+  assert.doesNotMatch(sent, /речь-45\b/);
+  assert.doesNotMatch(sent, /\[звук\]/);
+  const log = brain.getVoiceLog(100).map((entry) => entry.text);
+  assert.ok(log.includes('речь-60'));
+  assert.ok(log.includes('[звук] s-40'));
 });
 
 test('brain: память старше 15 минут не попадает в промпт', async () => {
@@ -901,7 +905,7 @@ test('brain: история чата и войса переживает пере
   await second.ask({ authorName: 'b4ller', text: 'не опездол' });
   assert.match(sent, /b4ller: привет, бот/);
   assert.match(sent, /kitmav: о, бот/);
-  assert.match(sent, /не опездол \(ты\): я тут/);
+  assert.doesNotMatch(sent, /я тут/);
 
   const log = second.getVoiceLog(5);
   assert.deepEqual(log.map((l) => l.text), ['о, бот', 'я тут']);
@@ -1019,7 +1023,7 @@ test('brain: после смены режима старые ответы бот
 
   brain.rememberChat({ author: 'не опездол', text: 'Приветик, зая!', isBot: true });
   await brain.ask({ authorName: 'b4ller', text: 'опездол ты кто' });
-  assert.match(sent, /Приветик, зая!/);
+  assert.doesNotMatch(sent, /Приветик, зая!/);
 });
 
 test('buildMessages: знания идут в user, а не в хвост system', () => {

@@ -445,13 +445,15 @@ export function buildMessages({
 
   const deduped = dedupeBotHistory(chatHistory, voiceHistory);
   const sticky = stickyKeys([...deduped.chat, ...deduped.voice]);
-  const chatLines = stripStickyHistory(deduped.chat, sticky);
-  const voiceLines = stripStickyHistory(deduped.voice, sticky);
+  // Ответы бота остаются в памяти для антиповтора, но в промпт не идут:
+  // модель видит только последние реплики людей.
+  const chatLines = stripStickyHistory(deduped.chat, sticky).filter((entry) => !entry.isBot);
+  const voiceLines = stripStickyHistory(deduped.voice, sticky).filter((entry) => !entry.isBot);
 
   if (chatLines.length) {
     blocks.push(
       `Последние сообщения в чате:\n${chatLines
-        .map((m) => `${m.author}${m.isBot ? ' (ты)' : ''}: ${m.text}`)
+        .map((m) => `${m.author}: ${m.text}`)
         .join('\n')}`,
     );
   }
@@ -459,7 +461,7 @@ export function buildMessages({
   if (voiceLines.length) {
     blocks.push(
       `Последние фразы в голосовом канале:\n${voiceLines
-        .map((m) => `${m.author}${m.isBot ? ' (ты)' : ''}: ${m.text}`)
+        .map((m) => `${m.author}: ${m.text}`)
         .join('\n')}`,
     );
   }
@@ -692,18 +694,43 @@ export function createChatBrain({
     voiceSeq = Math.max(voiceSeq, ...seqs.map((seq) => seq + 1), 0);
   }
 
-  function pruneList(list, limit, at = now()) {
+  // Лимит считается отдельно для реплик людей и для ответов бота: ответы
+  // храним для антиповтора, но они не должны вытеснять 15 сообщений людей.
+  function trimHistoryByRole(list, limit) {
+    let humans = 0;
+    let bots = 0;
+    const kept = [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const entry = list[i];
+      if (entry.isBot) {
+        if (bots >= limit) continue;
+        bots += 1;
+      } else {
+        if (humans >= limit) continue;
+        humans += 1;
+      }
+      kept.push(entry);
+    }
+    kept.reverse();
+    list.splice(0, list.length, ...kept);
+  }
+
+  function pruneList(list, limit, at = now(), { byRole = false } = {}) {
     const cutoff = at - historyTtlMs;
     for (let i = list.length - 1; i >= 0; i -= 1) {
       if (!(Number(list[i].at) >= cutoff)) list.splice(i, 1);
     }
-    if (list.length > limit) list.splice(0, list.length - limit);
+    if (byRole) {
+      trimHistoryByRole(list, limit);
+    } else if (list.length > limit) {
+      list.splice(0, list.length - limit);
+    }
   }
 
   function pruneHistory() {
     const at = now();
-    pruneList(chatHistory, CHAT_MEMORY, at);
-    pruneList(voiceHistory, VOICE_MEMORY, at);
+    pruneList(chatHistory, CHAT_MEMORY, at, { byRole: true });
+    pruneList(voiceHistory, VOICE_MEMORY, at, { byRole: true });
     pruneList(soundHistory, SOUND_MEMORY, at);
   }
 
@@ -809,9 +836,7 @@ export function createChatBrain({
     if (!text) return;
     pruneHistory();
     chatHistory.push({ author, text, isBot: Boolean(entry.isBot), mode: currentModeKey(), at: now() });
-    if (chatHistory.length > CHAT_MEMORY) {
-      chatHistory.splice(0, chatHistory.length - CHAT_MEMORY);
-    }
+    trimHistoryByRole(chatHistory, CHAT_MEMORY);
     saveHistory();
   }
 
@@ -838,9 +863,7 @@ export function createChatBrain({
       return;
     }
     voiceHistory.push(item);
-    if (voiceHistory.length > VOICE_MEMORY) {
-      voiceHistory.splice(0, voiceHistory.length - VOICE_MEMORY);
-    }
+    trimHistoryByRole(voiceHistory, VOICE_MEMORY);
     saveHistory();
   }
 
