@@ -22,6 +22,16 @@ function mentionsBotName(text) {
   return BOT_RE.test(text);
 }
 
+const ADDRESS_RE = /^\s*(?:не[\s-]+)?оп[её]?здол(?:\s*[,:;!?—–-]\s*|\s+(?=(?:ты|тебя|тебе|твой|твоя|твоё|твои|вы|вас|вам|как|где|когда|куда|откуда|почему|зачем|что|че|чё|кто|давай|скажи|расскажи|объясни|помоги|можешь|хочешь|знаешь|умеешь|иди|заткнись|молчи|дурак)(?![а-яёa-z])))/iu;
+
+// Убираем только обращение «опездол, ...» / «опездол где...», но не трогаем
+// слово, когда оно часть вопроса («опездол это че такое»).
+export function stripBotAddress(text) {
+  const raw = String(text ?? '');
+  const stripped = raw.replace(ADDRESS_RE, '').trim();
+  return stripped || raw.trim();
+}
+
 export function isAddressed(text, { mentioned = false, replyToBot = false } = {}) {
   if (mentioned || replyToBot) return true;
   const t = String(text || '');
@@ -250,6 +260,7 @@ export function buildSystemPrompt({ modes = {} } = {}) {
 - Не читай лекции и не давай длинных списков, если не просили.
 - Ты общаешься в чате и в голосовом канале; фразы из войса тебе дают как контекст.
 - Если прикрепили картинку — ты её видишь. Смотри на изображение и отвечай про то, что на ней, не спрашивай «пришли картинку снова».
+- Если в текущем сообщении есть блок «Прикреплённые текстовые файлы» — пользователь спрашивает про этот файл, отвечай про его содержимое, а не про старые сообщения из истории.
 - Если картинка выглядит как сетка из нескольких кадров, это кадры одной гифки, а не несколько одинаковых картинок и не повторяющиеся события. Не упоминай количество кадров и не пиши, что действие или просьба повторяются столько же раз.
 
 ${buildCapabilitiesPrompt()}
@@ -274,6 +285,48 @@ export function modePrompt(modes = {}) {
 
 export const IMAGE_MAX_COUNT = 4;
 export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+
+export const TEXT_FILE_MAX_COUNT = 2;
+export const TEXT_FILE_MAX_BYTES = 512 * 1024;
+export const TEXT_FILE_MAX_CHARS = 12_000;
+const TEXT_FILE_EXT_RE = /\.(txt|md|markdown|log|json|jsonl|csv|js|mjs|cjs|jsx|ts|tsx|py|java|c|cpp|h|hpp|cs|go|rs|rb|php|sh|ps1|bat|cmd|html|htm|css|scss|xml|yml|yaml|toml|ini|cfg|conf|sql)$/i;
+
+// Текстовые вложения читаем, чтобы вопрос «что это?» про файл не проваливался
+// в старую историю чата. Большие файлы режем, оставляя начало и конец.
+export function collectTextAttachments(files = []) {
+  const out = [];
+  const seen = new Set();
+  for (const file of Array.from(files || [])) {
+    const url = String(file?.url || '').trim();
+    if (!url || seen.has(url)) continue;
+    const name = String(file?.name || '').trim();
+    const type = String(file?.contentType || '').toLowerCase();
+    const size = Number(file?.size || 0) || 0;
+    const isText = type.startsWith('text/') || TEXT_FILE_EXT_RE.test(name);
+    if (!isText || size > TEXT_FILE_MAX_BYTES) continue;
+    seen.add(url);
+    out.push({
+      url,
+      name: name || 'файл.txt',
+      size,
+      contentType: type || null,
+    });
+    if (out.length >= TEXT_FILE_MAX_COUNT) break;
+  }
+  return out;
+}
+
+export function clipAttachmentText(text, maxChars = TEXT_FILE_MAX_CHARS) {
+  const s = String(text ?? '');
+  if (s.length <= maxChars) return { text: s, truncated: false };
+  const budget = maxChars - 80;
+  const head = Math.max(0, Math.floor(budget / 2));
+  const tail = Math.max(0, budget - head);
+  return {
+    text: `${s.slice(0, head)}\n\n[... пропущено ${s.length - head - tail} символов ...]\n\n${s.slice(-tail)}`,
+    truncated: true,
+  };
+}
 
 const IMAGE_TYPE_BY_EXT = {
   png: 'image/png',
@@ -385,6 +438,7 @@ export function buildMessages({
   source = 'text',
   knowledge = '',
   images = [],
+  files = [],
   modes = {},
 } = {}) {
   const blocks = [];
@@ -420,7 +474,20 @@ export function buildMessages({
   const gifNote = cleanImages.some((img) => img?.gifSheet)
     ? '\n\nК картинке: это контактный лист одной гифки — на нём кадры одной сцены, а не несколько одинаковых картинок и не повторяющиеся события. Не упоминай количество кадров и не пиши, что что-то повторяется несколько раз.'
     : '';
-  const messageText = memory ? `Память о людях в чате:\n${memory}\n\n${body}${gifNote}` : `${body}${gifNote}`;
+  const fileBlocks = (Array.isArray(files) ? files : []).filter((file) => file?.text);
+  const filesNote = fileBlocks.length
+    ? `\n\nПрикреплённые текстовые файлы:\n${fileBlocks
+      .map((file) => {
+        const meta = [
+          file.size ? `${file.size} байт` : '',
+          file.truncated ? 'показаны начало и конец' : '',
+        ].filter(Boolean).join(', ');
+        return `--- ${file.name || 'файл.txt'}${meta ? ` (${meta})` : ''} ---\n${file.text}`;
+      })
+      .join('\n\n')}`
+    : '';
+  const notes = `${gifNote}${filesNote}`;
+  const messageText = memory ? `Память о людях в чате:\n${memory}\n\n${body}${notes}` : `${body}${notes}`;
 
   if (!cleanImages.length) {
     return [
@@ -1133,15 +1200,44 @@ export function createChatBrain({
     return out;
   }
 
+  // Текстовые файлы читаем один раз до выбора провайдера: их содержимое
+  // нужно и обычному тексту, и зрению, если в сообщении есть и картинка.
+  async function inlineTextFiles(files) {
+    const out = [];
+    for (const file of Array.isArray(files) ? files : []) {
+      if (!file?.url) continue;
+      try {
+        const res = await fetchImpl(file.url, { signal: AbortSignal.timeout(15_000) });
+        if (!res.ok) continue;
+        const bytes = Buffer.from(await res.arrayBuffer());
+        if (!bytes.length || bytes.length > TEXT_FILE_MAX_BYTES) continue;
+        const raw = bytes.toString('utf8').replace(/^\uFEFF/, '').replace(/\0/g, '');
+        if (!raw.trim()) continue;
+        const clipped = clipAttachmentText(raw);
+        out.push({
+          name: file.name || 'файл.txt',
+          size: bytes.length,
+          text: clipped.text,
+          truncated: clipped.truncated,
+        });
+      } catch (e) {
+        logger(`Файл: не смог прочитать ${file.name || 'вложение'} — ${e.message}`);
+      }
+    }
+    return out;
+  }
+
   async function ask({
     authorName = 'кто-то',
     text = '',
     source = 'text',
     knowledge = '',
     images = [],
+    files = [],
   } = {}) {
     pruneHistory();
     const cleanImages = (Array.isArray(images) ? images : []).filter((img) => img?.url);
+    const textFiles = await inlineTextFiles(files);
 
     if (cleanImages.length) {
       if (!visionProviders.length) {
@@ -1168,6 +1264,7 @@ export function createChatBrain({
           source,
           knowledge,
           images: inlined,
+          files: textFiles,
           modes,
         }),
         // Модели с «размышлением» тратят лимит на reasoning: 500 не хватало,
@@ -1198,6 +1295,7 @@ export function createChatBrain({
         text,
         source,
         knowledge,
+        files: textFiles,
         modes,
       }),
       {

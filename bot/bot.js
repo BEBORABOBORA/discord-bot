@@ -18,7 +18,7 @@ import { ROOT, readEnv } from './env.js';
 import { startWhisperServer, listenToConnection, stopWhisperServer, transcribeAudioFile } from './listen.js';
 import { lookupSoundText, transcribeSound, transcribeAll, listSounds, formatSoundList, soundTextStats } from './soundtext.js';
 import { parseVoiceCommand } from './voicecommand.js';
-import { createChatBrain, shouldReply, splitMessage, isAddressed, collectImageAttachments } from './ai.js';
+import { createChatBrain, shouldReply, splitMessage, isAddressed, collectImageAttachments, collectTextAttachments, stripBotAddress } from './ai.js';
 import { createMemeStore } from './memes-store.js';
 import { scoreUtterance, canAutoClip, isDuplicateMeme, memeFileName } from './memes.js';
 import { getCapabilitiesSummary } from './capabilities.js';
@@ -668,9 +668,8 @@ async function handleVoiceTranscript(userId, text) {
 
     if (!isAddressed(text)) return;
 
-    // Убираем упоминание имени «опездол» из текста запроса,
-    // чтобы нейросеть не реагировала на него и не оправдывалась.
-    const cleanText = text.replace(/оп[её]?здол[:,\s]/iu, '').trim();
+    // Убираем только обращение к боту, не трогая слово в самом вопросе.
+    const cleanText = stripBotAddress(text);
 
     const result = await brain.ask({
       authorName: name,
@@ -1474,14 +1473,12 @@ async function handleChatMessage(message, { source = 'text', remember = true } =
   }
 
   const displayName = serverName(message.author, message.member);
-  const cleanText = content
+  const cleanText = stripBotAddress(content
     .replace(new RegExp(`<@!?${client.user.id}>`, 'g'), '')
     .replace(/<@!?(\d+)>/g, (raw, id) => {
       const mem = message.mentions.members?.get(id);
       return mem ? `${serverName(mem.user, mem)} (юзер ${mem.user.username})` : raw;
-    })
-    .replace(/оп[её]?здол[:,\s]/iu, '')
-    .trim();
+    }));
   brain.rememberChat({ author: displayName, text: cleanText || content, isBot: false });
   noteWords(message.author.id, content);
 
@@ -1501,6 +1498,7 @@ async function handleChatMessage(message, { source = 'text', remember = true } =
 
   // Собираем изображения из вложений, embed и ссылок Discord (только картинки, до 8 МБ)
   const images = collectImageAttachments(message.attachments.values(), content, message.embeds);
+  const files = collectTextAttachments(message.attachments.values());
 
   const result = await brain.ask({
     authorName: displayName,
@@ -1508,6 +1506,7 @@ async function handleChatMessage(message, { source = 'text', remember = true } =
     source: 'text',
     knowledge: peopleKnowledge(displayName),
     images,
+    files,
   });
   if (!result) return;
 

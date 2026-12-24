@@ -12,6 +12,9 @@ import {
   looksLikeReasoning,
   dedupeRepeated,
   splitMessage,
+  stripBotAddress,
+  clipAttachmentText,
+  collectTextAttachments,
   buildSystemPrompt,
   buildMessages,
   collectImageAttachments,
@@ -47,6 +50,61 @@ test('shouldReply: команды и боты игнорируются', () => {
   assert.equal(shouldReply({ text: 'не опездол', authorIsBot: true }), false);
   assert.equal(shouldReply({ text: 'не опездол', isSelf: true }), false);
   assert.equal(shouldReply({ text: 'не опездол' }), true);
+});
+
+test('stripBotAddress: убирает обращение, но сохраняет слово в вопросе', () => {
+  assert.equal(stripBotAddress('опездол, как дела?'), 'как дела?');
+  assert.equal(stripBotAddress('не опездол, как дела?'), 'как дела?');
+  assert.equal(stripBotAddress('опездол где третий персик'), 'где третий персик');
+  assert.equal(stripBotAddress('опездол че за функция'), 'че за функция');
+  assert.equal(stripBotAddress('опездол это че такое'), 'опездол это че такое');
+  assert.equal(stripBotAddress('опездол, что такое опездол?'), 'что такое опездол?');
+  assert.equal(stripBotAddress('опездол'), 'опездол');
+  assert.equal(stripBotAddress('просто текст'), 'просто текст');
+});
+
+test('collectTextAttachments: берёт txt и код, отсекает картинки и большие файлы', () => {
+  const files = [
+    {
+      url: 'https://cdn.discordapp.com/message.txt',
+      name: 'message.txt',
+      size: 106976,
+      contentType: 'text/plain; charset=utf-8',
+    },
+    {
+      url: 'https://cdn.discordapp.com/bot.js',
+      name: 'bot.js',
+      size: 1000,
+      contentType: 'application/octet-stream',
+    },
+    {
+      url: 'https://cdn.discordapp.com/a.png',
+      name: 'a.png',
+      size: 1000,
+      contentType: 'image/png',
+    },
+    {
+      url: 'https://cdn.discordapp.com/huge.txt',
+      name: 'huge.txt',
+      size: 2 * 1024 * 1024,
+      contentType: 'text/plain',
+    },
+  ];
+  const picked = collectTextAttachments(files);
+  assert.deepEqual(picked.map((f) => f.name), ['message.txt', 'bot.js']);
+});
+
+test('clipAttachmentText: длинный файл режется с сохранением начала и конца', () => {
+  const short = clipAttachmentText('привет');
+  assert.deepEqual(short, { text: 'привет', truncated: false });
+
+  const raw = `НАЧАЛО-${'x'.repeat(20000)}-КОНЕЦ`;
+  const clipped = clipAttachmentText(raw, 1000);
+  assert.equal(clipped.truncated, true);
+  assert.ok(clipped.text.length <= 1000, String(clipped.text.length));
+  assert.match(clipped.text, /^НАЧАЛО-/);
+  assert.match(clipped.text, /-КОНЕЦ$/);
+  assert.match(clipped.text, /пропущено/);
 });
 
 test('wantsDetailed: просьбы развернуть', () => {
@@ -134,6 +192,28 @@ test('buildMessages: системный промпт + память + текущ
   assert.match(messages[1].content, /b4ller: привет/);
   assert.match(messages[1].content, /kitmav: чё делаете/);
   assert.match(messages[1].content, /b4ller написал в чате: не опездол, как дела\?/);
+});
+
+test('buildMessages: содержимое прикреплённого текстового файла попадает в промпт', () => {
+  const messages = buildMessages({
+    chatHistory: [
+      { author: 'b4ller', text: 'че за функция normalizeVoiceText', isBot: false, at: 1000 },
+    ],
+    voiceHistory: [],
+    authorName: 'b4ller',
+    text: 'опездол это че такое',
+    source: 'text',
+    files: [{
+      name: 'message.txt',
+      size: 106976,
+      text: 'export function normalizeVoiceText(text) { return text; }',
+    }],
+  });
+  const content = messages[1].content;
+  assert.match(content, /опездол это че такое/);
+  assert.match(content, /Прикреплённые текстовые файлы/);
+  assert.match(content, /message\.txt \(106976 байт\)/);
+  assert.match(content, /export function normalizeVoiceText/);
 });
 
 test('buildMessages: без истории не добавляет пустые блоки', () => {
@@ -1212,6 +1292,47 @@ test('brain: картинка уходит в зрение как base64', async
     image.image_url.url,
     `data:image/png;base64,${Buffer.from('PNGDATA').toString('base64')}`,
   );
+});
+
+test('brain: текстовый файл вложения читается и уходит в промпт', async () => {
+  const calls = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    fetchImpl: async (url, opts = {}) => {
+      if (String(url).startsWith('https://cdn.discordapp.com')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/plain; charset=utf-8' },
+          arrayBuffer: async () => Buffer.from(
+            "import { Client } from 'discord.js';\nexport function normalizeVoiceText(t) { return t; }\n",
+          ),
+        };
+      }
+      calls.push(JSON.parse(opts.body));
+      return jsonResponse(200, { choices: [{ message: { content: 'Это message.txt с кодом бота.' } }] });
+    },
+  });
+  brain.rememberChat({ author: 'b4ller', text: 'че за функция normalizeVoiceText' });
+
+  const r = await brain.ask({
+    authorName: 'b4ller',
+    text: 'опездол это че такое',
+    files: collectTextAttachments([{
+      url: 'https://cdn.discordapp.com/message.txt',
+      name: 'message.txt',
+      size: 106976,
+      contentType: 'text/plain; charset=utf-8',
+    }]),
+  });
+
+  assert.deepEqual(r, { ok: true, text: 'Это message.txt с кодом бота.' });
+  assert.equal(calls.length, 1);
+  const prompt = calls[0].messages[1].content;
+  assert.match(prompt, /Прикреплённые текстовые файлы/);
+  assert.match(prompt, /message\.txt/);
+  assert.match(prompt, /normalizeVoiceText/);
+  assert.match(prompt, /опездол это че такое/);
 });
 
 test('brain: без зрения картинку честно не видит', async () => {
