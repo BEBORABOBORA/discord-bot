@@ -2468,7 +2468,7 @@ async function runDigest({ hours, auto = false }) {
     let usedAi = false;
     const result = await brain.complete(
       buildDigestMessages({ messages, hours }),
-      { maxTokens: 700, temperature: 0.7, timeoutMs: 60000 },
+      { maxTokens: 1500, temperature: 0.7, timeoutMs: 60000, requireComplete: true },
     );
     if (result?.ok) {
       text = cleanDigest(result.text);

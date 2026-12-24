@@ -908,7 +908,7 @@ export function createChatBrain({
     }
   }
 
-  async function tryProvider(provider, messages, { maxTokens, temperature, timeoutMs, signal = null }) {
+  async function tryProvider(provider, messages, { maxTokens, temperature, timeoutMs, signal = null, requireComplete = false }) {
     // anymodel-роутер (am/free) режет max_tokens > 1024 с HTTP 400,
     // а Z.ai (Zhipu) принимает только max_tokens.
     const isZai = /z\.ai|bigmodel\.cn/i.test(String(provider.base || ''));
@@ -1036,6 +1036,27 @@ export function createChatBrain({
           };
         }
 
+        // Дайджесту обрезанный на полуслове ответ не годится: сначала пробуем
+        // тот же запрос с большим лимитом, потом отклоняем и идём дальше.
+        if (requireComplete && finish === 'length') {
+          if (attempt === 0 && limit < RETRY_MAX_TOKENS) {
+            logger(
+              `${provider.label} (${body.model}): ответ обрезан по лимиту ${limit} токенов (${meta}), HTTP ${res.status}; пробую с ${tokenField}=${RETRY_MAX_TOKENS}.`,
+            );
+            limit = RETRY_MAX_TOKENS;
+            waitMs = Math.max(timeoutMs, RETRY_TIMEOUT_MS);
+            continue;
+          }
+          logger(
+            `${provider.label} (${body.model}): ответ обрезан по лимиту токенов — отклоняю (${meta}), HTTP ${res.status}.`,
+          );
+          return {
+            ok: false,
+            kind: 'truncated',
+            notice: 'Чё-то я туплю. Попробуй ещё раз.',
+          };
+        }
+
         if (repeated || stickyOnly || isRepeatedBotReply(reply)) {
           provider.cooldownUntil = now() + 60_000;
           logger(
@@ -1066,7 +1087,7 @@ export function createChatBrain({
     }
   }
 
-  async function runProviders(messages, { maxTokens, temperature, timeoutMs = 20_000 }, list = providers) {
+  async function runProviders(messages, { maxTokens, temperature, timeoutMs = 20_000, requireComplete = false }, list = providers) {
     if (!isEnabled) return null;
     if (busy) return null;
 
@@ -1097,6 +1118,7 @@ export function createChatBrain({
               maxTokens,
               temperature,
               timeoutMs,
+              requireComplete,
               signal: controllers[i].signal,
             })
               .catch(() => null)
@@ -1129,7 +1151,7 @@ export function createChatBrain({
 
       for (let i = 0; i < lunaList.length; i += 1) {
         const provider = lunaList[i];
-        const result = await tryProvider(provider, messages, { maxTokens, temperature, timeoutMs });
+        const result = await tryProvider(provider, messages, { maxTokens, temperature, timeoutMs, requireComplete });
         if (result.ok) {
           logger(`AI: ответ готов (${result.answerModel}, ${result.providerLabel}).`);
           return { ok: true, text: result.text };
@@ -1332,9 +1354,10 @@ export function createChatBrain({
     maxTokens = 500,
     temperature = 0.7,
     timeoutMs = 20_000,
+    requireComplete = false,
   } = {}) {
     if (!Array.isArray(messages) || !messages.length) return null;
-    return runProviders(messages, { maxTokens, temperature, timeoutMs });
+    return runProviders(messages, { maxTokens, temperature, timeoutMs, requireComplete });
   }
 
   // Состояние ИИ для панели: провайдеры, кулдауны, когда оживёт каждый.

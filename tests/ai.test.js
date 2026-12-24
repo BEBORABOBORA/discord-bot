@@ -514,6 +514,42 @@ test('brain: complete отклоняет рассуждения и берёт о
   assert.ok(logs.some((line) => line.includes('рассуждения')));
 });
 
+test('brain: complete с requireComplete перезапрашивает обрезанный ответ', async () => {
+  const limits = [];
+  const brain = createChatBrain({
+    apiKey: 'k',
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      limits.push(body.max_completion_tokens);
+      return jsonResponse(200, {
+        choices: [{
+          message: { content: limits.length === 1 ? 'Обрезано на полусл' : 'Готовый дайджест.' },
+          finish_reason: limits.length === 1 ? 'length' : 'stop',
+        }],
+      });
+    },
+  });
+  const msgs = [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }];
+  const r = await brain.complete(msgs, { maxTokens: 700, requireComplete: true });
+  assert.deepEqual(r, { ok: true, text: 'Готовый дайджест.' });
+  assert.deepEqual(limits, [700, 1800]);
+});
+
+test('brain: complete с requireComplete отклоняет обрезанный ответ', async () => {
+  const brain = createChatBrain({
+    apiKey: 'k',
+    fetchImpl: async () => jsonResponse(200, {
+      choices: [{ message: { content: 'Обрезано на полусл' }, finish_reason: 'length' }],
+    }),
+  });
+  const r = await brain.complete(
+    [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }],
+    { maxTokens: 700, requireComplete: true },
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'truncated');
+});
+
 test('brain: если все вернули reasoning — ошибка без утечки в чат', async () => {
   const brain = createChatBrain({
     apiKey: 'k',
