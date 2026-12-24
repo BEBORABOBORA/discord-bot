@@ -92,14 +92,13 @@ const REASONING_STARTS = [
   /^here(?:'s| is)\s+(?:a\s+|the\s+|my\s+)?(?:thinking|thought)\s+process/i,
   /^(?:thinking|thought)\s+process\s*[:：]/i,
   /^(?:internal\s+)?(?:reasoning|analysis|chain[- ]of[- ]thought|monologue)\s*[:：]/i,
-  /^we\s+(?:need|should|must|have\s+to)\s+(?:to\s+)?(?:respond|answer|reply|think|write|craft|say|tell)\b/i,
+  /^we\s+(?:need|should|must|have\s+to)\b/i,
   /^the\s+user\s+(?:is|says|said|asks|asked|wrote|wants|seems|probably)\b/i,
-  /^let(?:'s| us)\s+(?:think|see|analy[sz]e|draft|respond|answer|craft|break)\b/i,
-  /^i\s+(?:need|should|must|have\s+to)\s+(?:to\s+)?(?:respond|answer|reply|think|analy[sz]e|craft|draft|write|say)\b/i,
+  /^let(?:'s| us)\s+(?:think|see|analy[sz]e|draft|respond|answer|craft|break|design|aim|count|plan|write|produce|create|compose|summari[sz]e|format|check|start|begin|make)\b/i,
+  /^i\s+(?:need|should|must|have\s+to)\s+(?:to\s+)?(?:respond|answer|reply|think|analy[sz]e|craft|draft|write|say|produce|generate|create|compose|summari[sz]e|format)\b/i,
   /^okay[,.]?\s+(?:so\s+)?(?:the\s+user|we\s+need|let(?:'s| us)|i\s+need)\b/i,
   /^(?:пользователь|юзер)\s+(?:спрашивает|написал|хочет|просит|сказал)/i,
-  /^нам\s+нужно\s+(?:ответить|написать)/i,
-  /^нужно\s+(?:ответить|написать\s+ответ)/i,
+  /^(?:нам\s+)?(?:нужно|надо)\s+(?:ответить|написать|составить|сделать|посчитать|подсчитать|учесть|проверить|выделить|упомянуть)(?![а-яё])/i,
   /^(?:сначала\s+)?(?:подумаем|разберём|анализируем)\b/i,
 ];
 const FINAL_ANSWER_RE = /(?:^|\n|\s)(?:final\s+answer|final|итоговый\s+ответ|итог)\s*[:：]\s*([\s\S]+)$/i;

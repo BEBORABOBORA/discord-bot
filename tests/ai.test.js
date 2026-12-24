@@ -132,6 +132,15 @@ test('normalizeReply: не пропускает утечку chain-of-thought', 
   assert.equal(normalizeReply('Okay, so the user wants a joke.'), '');
 });
 
+test('normalizeReply: ловит утечку рассуждений вместо дайджеста', () => {
+  const leaked = 'We need to produce a short digest: 8-12 lines total. Format: first paragraph '
+    + '(one paragraph) "что обсуждали" (what discussed) then 2-5 short points, then one quote.';
+  assert.equal(looksLikeReasoning(leaked), true);
+  assert.equal(normalizeReply(leaked), '');
+  assert.equal(looksLikeReasoning("Let's design paragraph as 3 lines."), true);
+  assert.equal(looksLikeReasoning('Нужно составить дайджест за 24 часа.'), true);
+});
+
 test('normalizeReply: достаёт финальный ответ и снимает think-блоки', () => {
   assert.equal(
     normalizeReply('We need respond in Russian. Final answer: Да нормально, дурак.'),
@@ -476,6 +485,33 @@ test('brain: ответ с утечкой reasoning отклоняется, от
   assert.deepEqual(r, { ok: true, text: 'Да нормально.' });
   assert.ok(logs.some((line) => line.includes('рассуждения')));
   assert.ok(logs.some((line) => line.includes('AI: ответ готов (ok/actual, дополнительный провайдер).')));
+});
+
+test('brain: complete отклоняет рассуждения и берёт ответ запасного провайдера', async () => {
+  const logs = [];
+  const leaked = 'We need to produce a short digest: 8-12 lines total. Format: first paragraph '
+    + '(one paragraph) "что обсуждали" (what discussed) then 2-5 short points, then one quote.';
+  const brain = createChatBrain({
+    apiKey: 'a',
+    baseUrl: 'https://primary/v1',
+    model: 'reasoner',
+    backup: { baseUrl: 'https://backup/v1', model: 'ok', keyless: true },
+    logger: (...args) => logs.push(args.join(' ')),
+    fetchImpl: async (url) => {
+      if (url.startsWith('https://primary')) {
+        return jsonResponse(200, {
+          choices: [{ message: { content: leaked }, finish_reason: 'length' }],
+        });
+      }
+      return jsonResponse(200, { choices: [{ message: { content: 'В чате обсуждали игры.' } }] });
+    },
+  });
+  const r = await brain.complete(
+    [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }],
+    { maxTokens: 700 },
+  );
+  assert.deepEqual(r, { ok: true, text: 'В чате обсуждали игры.' });
+  assert.ok(logs.some((line) => line.includes('рассуждения')));
 });
 
 test('brain: если все вернули reasoning — ошибка без утечки в чат', async () => {

@@ -1,3 +1,5 @@
+import { looksLikeReasoning } from './ai.js';
+
 export const DIGEST_DEFAULT_HOURS = 6;
 export const DIGEST_MAX_HOURS = 168;
 export const DIGEST_MAX_MESSAGES = 1000;
@@ -102,6 +104,7 @@ export function buildDigestMessages({ messages, hours } = {}) {
 - 8–12 строк: один абзац «что обсуждали», затем 2–5 коротких пунктов, затем одна цитата.
 - Пиши по-русски, живо и по делу, без выдумок и без упоминаний людей через @.
 - Не пересказывай каждое сообщение, выдели главное и настроение чата.
+- Не показывай рассуждения, план, подсчёты строк и английский текст — сразу готовый дайджест.
 - Тон: саркастичный, но добрый участник сервера — не помощник, не цундере, не фембой, без ролей и без отыгрыша.
 - Если обсуждали ерунду — так и скажи, но с юмором.`;
 
@@ -127,7 +130,7 @@ export function buildDigestMessages({ messages, hours } = {}) {
 }
 
 /** Сводка без AI: счётчики, топ авторов и случайная фраза. */
-export function fallbackDigest({ messages, stats, hours, random = Math.random }) {
+export function fallbackDigest({ messages, stats, random = Math.random }) {
   if (!messages.length) return 'За это время в чате тихо.';
 
   const top = stats.authors
@@ -138,9 +141,17 @@ export function fallbackDigest({ messages, stats, hours, random = Math.random })
   const picked = messages[index] || messages[0];
   const quote = String(picked.text || '').slice(0, DIGEST_MESSAGE_CHARS);
 
-  return `📰 Дайджест #чатъ за ${hours} ч\n`
-    + `Сообщений: ${stats.total}. Активнее всех: ${top}.\n`
+  return `Сообщений: ${stats.total}. Активнее всех: ${top}.\n`
     + `💬 «${quote}» — ${picked.author}`;
+}
+
+// Заголовок добавляет вызывающий код. Ответ AI годен, только если это
+// русский текст, а не английские рассуждения reasoning-модели.
+function isUnsuitableAiText(text) {
+  if (!text || looksLikeReasoning(text)) return true;
+  const cyrillic = (text.match(/[а-яё]/gi) || []).length;
+  const latin = (text.match(/[a-z]/gi) || []).length;
+  return cyrillic === 0 || latin > cyrillic;
 }
 
 /** Убирает префикс имени и внешние кавычки из ответа AI. */
@@ -154,5 +165,7 @@ export function cleanDigest(text) {
   result = result.replace(/^«([\s\S]*)»\s*$/, '$1').replace(/^\s*«([\s\S]*)»/, '$1');
   result = result.trim();
   // Если чистка стёрла всё — вернём исходник, чтобы не показывать пустоту.
-  return result || original;
+  if (!result) return original;
+  // Пустой ответ уводит вызывающий код на запасной дайджест/шутку.
+  return isUnsuitableAiText(result) ? '' : result;
 }
